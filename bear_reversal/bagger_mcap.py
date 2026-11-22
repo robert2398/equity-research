@@ -156,7 +156,9 @@ def load(w: dict, refresh: bool = False) -> pd.DataFrame:
             > PANEL.stat().st_mtime):
         PANEL.parent.mkdir(parents=True, exist_ok=True)
         build(w).to_parquet(PANEL)
-    sh = pd.read_parquet(PANEL).reindex(index=w["close"].index, columns=w["close"].columns)
+    sh = (pd.read_parquet(PANEL)
+            .reindex(index=w["close"].index, columns=w["close"].columns)
+            .ffill().bfill())
     return w["close"] * sh / 1e7
 
 

@@ -37,8 +37,8 @@ function Rows({ rows, onOpen, ledger, onLedger }) {
   return (
     <table>
       <thead><tr>
-        <th>Status</th><th title="A = SME board, B = main board < ₹5,000cr at listing">Rule</th>
-        <th title="0-100: smaller listing market cap and calmer listing than past rule breakouts — the lab's tie-breaker when several signal at once">Rank</th>
+        <th>Status</th><th title="A = SME board (>=15d base), B = main board < ₹5,000cr (>=25d base, post 30d anchor unlock)">Rule</th>
+        <th title="V2 IPO Quality Score (0-100): small listing market cap + post-lock-in maturity + unextended base + uncrowded turnover + balance sheet">Score</th>
         <th>Symbol</th>
         <th>Board · size</th><th>Listed</th><th>Issue ₹</th><th title="listing-day close vs issue price">Listing gain</th>
         <th>Close ₹</th><th>From issue</th><th title="vs the highest high since listing">Off high</th>
@@ -54,7 +54,9 @@ function Rows({ rows, onOpen, ledger, onLedger }) {
             <td>{r.rank != null
               ? <span className={r.rank >= 50 ? 'pos' : 'mut'} title={`listing mcap ₹${r.mcap_list_cr ?? '–'}cr · listing gain ${fmtPct(r.listing_gain, 0)}`}><b>{Math.round(r.rank)}</b></span>
               : <span className="mut">–</span>}</td>
-            <td title={r.company}>{r.symbol}</td>
+            <td title={r.company}>{r.symbol}
+              {r.t2t && <span className="pill amber" style={{ marginLeft: 4 }} title="Trade-to-Trade (-ST surveillance)">T2T</span>}
+            </td>
             <td>{r.board === 'SME' ? <span className="pill amber">SME</span> : 'Main'}{' '}
               <span className="small mut">{r.board === 'SME' ? '' : r.size}</span></td>
             <td>{r.listing_date} <span className="mut">· {r.sessions}d</span></td>

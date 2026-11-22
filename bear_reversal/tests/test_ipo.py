@@ -68,9 +68,12 @@ def test_scanner_status_and_rules():
     assert r["status"] == "BREAKOUT" and r["why_not"]
     assert watch._row(_ipo(), g, "NEUTRAL")["status"] == "BREAKOUT"        # clock outside rule A
     main = _ipo(board="MAIN", mcap=2000)
-    assert watch._row(main, g, "WASHOUT")["status"] == "BREAKOUT"          # rule B needs early bull
-    assert watch._row(main, g, "EARLY BULL")["status"] == "BUY"
-    assert watch._row(_ipo(board="MAIN", mcap=9000), g, "EARLY BULL")["status"] == "BREAKOUT"
+    # Main-board Rule B requires >= 25 sessions (post 30d anchor lock-in unlock)
+    assert watch._row(main, g, "EARLY BULL")["status"] == "TOO NEW"
+    g_main = _frame(*base_then_break(n_base=25))
+    assert watch._row(main, g_main, "WASHOUT")["status"] == "BREAKOUT"     # rule B needs early bull
+    assert watch._row(main, g_main, "EARLY BULL")["status"] == "BUY"
+    assert watch._row(_ipo(board="MAIN", mcap=9000), g_main, "EARLY BULL")["status"] == "BREAKOUT"
     # still basing: pivot is the highest high, in today's quote basis
     b = watch._row(_ipo(), _frame(c[:15], h[:15], tv[:15]), "WASHOUT")
     assert b["status"] == "TOO NEW" and b["pivot"] == 120.0
@@ -103,7 +106,7 @@ def test_issue_list_parsing(tmp_path, monkeypatch):
 def test_ledger_episodes_follow_the_rule_on_the_signal_day(monkeypatch):
     import signal_ledger
     monkeypatch.setattr(signal_ledger, "held_ids", lambda board: set())
-    c, h, tv = base_then_break()
+    c, h, tv = base_then_break(n_base=25)
     d = pd.bdate_range("2026-01-01", periods=len(c))
 
     def ipo(sym, board, gain, mcap):
@@ -115,10 +118,10 @@ def test_ledger_episodes_follow_the_rule_on_the_signal_day(monkeypatch):
                                   "close_raw": c}) for s in table["symbol"]])
     clk = pd.Series("WASHOUT", index=d)
     dates, eps = watch.ledger_episodes({"table": table, "prices": px}, clk, "WASHOUT")
-    assert [e["id"] for e in eps] == [f"IPO.SMEA:{d[21].date()}"]   # B needs early bull
+    assert [e["id"] for e in eps] == [f"IPO.SMEA:{d[26].date()}"]   # B needs early bull
     e = eps[0]
     assert e["ipo_tier"] == "A" and e["on_list_today"] and e["first_price"] == 125.0
-    assert dates[e["start"]] == str(d[21].date()) and len(e["close"]) == 2
+    assert dates[e["start"]] == str(d[26].date()) and len(e["close"]) == 2
     _, eps = watch.ledger_episodes({"table": table, "prices": px},
                                    pd.Series("EARLY BULL", index=d), "WASHOUT")
     by = {x["symbol"]: x for x in eps}

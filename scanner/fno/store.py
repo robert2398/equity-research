@@ -62,6 +62,7 @@ class FnoStore:
                 CREATE TABLE IF NOT EXISTS quotes (symbol TEXT PRIMARY KEY, payload TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS signals (id TEXT PRIMARY KEY, status TEXT, payload TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS trades (id TEXT PRIMARY KEY, status TEXT, payload TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS auto_trades (id TEXT PRIMARY KEY, status TEXT, payload TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS event_log (
                     seq INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL,
                     id TEXT NOT NULL, recorded_at TEXT NOT NULL, payload TEXT NOT NULL);
@@ -229,6 +230,12 @@ class FnoStore:
 
     def trades(self, statuses=None) -> list[dict]:
         return self._events("trades", statuses)
+
+    def put_auto_trade(self, trade: dict) -> None:
+        self._put("auto_trades", trade)
+
+    def auto_trades(self, statuses=None) -> list[dict]:
+        return self._events("auto_trades", statuses)
 
     def transition_signal(self, signal_id: str, expected_statuses, changes: dict) -> bool:
         """Compare-and-set lifecycle update, safe across API/worker processes."""

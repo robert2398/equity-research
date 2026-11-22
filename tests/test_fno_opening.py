@@ -224,8 +224,11 @@ def test_unsafe_version_two_settings_are_rejected(tmp_path, override):
 
 def test_repository_configuration_loads_with_fast_exits_and_only_measured_setups():
     config = load_config()
-    assert config["version"] == "fno-v2" and config["setup"]["enabled"] == ["OPENING_DRIVE"]
-    assert exit_policy("OPENING_DRIVE", config)["time_stop_minutes"] == 30
+    assert config["version"] == "fno-v3"
+    assert config["setup"]["enabled"] == [
+        "SECTOR_OPEN_DRIVE", "GAP_REVERSAL_DRIVE", "PEAD_GAP_HOLD", "LIQUIDITY_SWEEP_FADE"]
+    assert exit_policy("SECTOR_OPEN_DRIVE", config)["time_stop_minutes"] == 60
+    assert config["auto_paper"]["enabled"] is True
 
 
 def test_replay_ranks_the_session_and_studies_only_qualifying_leaders(tmp_path):

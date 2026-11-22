@@ -45,8 +45,14 @@ H = 504
 WINDOW = 252                 # signals are looked for in the first year after listing
 TRAIL = 0.50
 # the buy rule the lab settled on (ipo_watch.py uses the same constants)
-MIN_BASE = 15                # sessions after listing before a breakout counts
+MIN_BASE = 15                # sessions after listing before an SME breakout counts
+MIN_BASE_MAIN = 25           # main-board Rule B waits past the 30-day anchor lock-in unlock
 VOL = 1.5                    # breakout day traded value vs the 20-day median
+
+
+def min_base_for(board: str) -> int:
+    """Minimum basing sessions before a breakout counts: 15 for SME, 25 for Main board."""
+    return MIN_BASE_MAIN if str(board).upper() == "MAIN" else MIN_BASE
 LG_MAX = 0.30                # listing-day gain (close vs issue price) below this
 GOOD_CLOCK = ("WASHOUT", "EARLY BULL")
 CLOCKS = ["WASHOUT", "EARLY BULL", "BROAD BULL", "NEUTRAL"]

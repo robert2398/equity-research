@@ -33,7 +33,57 @@ DEFAULTS = {
     # Fast exits. "default" applies to every setup; a setup name overrides it.
     "exit": {"default": {"time_stop_minutes": 30, "progress_minutes": 10, "min_progress_r": .5,
                          "trail_activate_r": 1.0, "trail_distance_r": 1.0},
-             "OPENING_DRIVE": {"progress_minutes": 0}},
+             "OPENING_DRIVE": {"progress_minutes": 0},
+             "SECTOR_OPEN_DRIVE": {"time_stop_minutes": 60, "progress_minutes": 0,
+                                   "trail_activate_r": .9, "trail_distance_r": .6},
+             "GAP_REVERSAL_DRIVE": {"time_stop_minutes": 60, "progress_minutes": 0,
+                                    "trail_activate_r": .9, "trail_distance_r": .55},
+             "PEAD_GAP_HOLD": {"time_stop_minutes": 90, "progress_minutes": 0,
+                               "trail_activate_r": 1.0, "trail_distance_r": .65},
+             "LIQUIDITY_SWEEP_FADE": {"time_stop_minutes": 60, "progress_minutes": 0,
+                                      "trail_activate_r": .8, "trail_distance_r": .5}},
+    "quant": {
+        "open_entry_valid_minutes": 5,
+        "pead_entry_valid_minutes": 5,
+        "sector_open_drive": {"top_n": 5, "min_rvol": 3.5, "min_body_datr": .20,
+                              "min_close_loc": .78, "min_sector_ret": .001,
+                              "max_nifty_opposing": .0015, "stop_datr": .32,
+                              "target_r": 2.5, "entry_tolerance_datr": .04,
+                              "chase_datr": .14, "max_cost_bps": 12.0, "min_coverage": .85},
+        "gap_reversal_drive": {"top_n": 20, "min_rvol": 3.5, "min_gap_datr": .50,
+                               "min_body_datr": .25, "min_close_loc": .72,
+                               "stop_datr": .35, "target_r": 2.4,
+                               "entry_tolerance_datr": .04, "chase_datr": .16,
+                               "max_cost_bps": 12.0, "min_coverage": .85},
+        "pead_gap_hold": {"min_gap_datr": 1.0, "min_cum_rvol": 4.0,
+                          "min_open_to_close_datr": .10, "min_close_loc": .65,
+                          "stop_datr": .42, "target_r": 2.5,
+                          "entry_tolerance_datr": .04, "chase_datr": .20,
+                          "max_cost_bps": 14.0},
+        "liquidity_sweep_fade": {"entry_start": "09:40", "last_entry": "14:10",
+                                 "entry_valid_minutes": 5, "min_rvol": 10.0,
+                                 "min_body_datr": .45, "min_close_loc": .70,
+                                 "min_vwap_dist_datr": .60, "max_sector_bar_ret": .0020,
+                                 "stop_datr": .40, "target_r": 1.8,
+                                 "entry_tolerance_datr": .04, "chase_datr": .16,
+                                 "max_cost_bps": 12.0},
+    },
+    "auto_paper": {
+        "enabled": False,
+        "reference_capital": 1_000_000.0,
+        "per_trade_pct": .50,
+        "max_open_risk_pct": 1.50,
+        "max_premium_pct": 3.0,
+        "max_total_premium_pct": 9.0,
+        "daily_loss_pct": 1.5,
+        "daily_loss_r": 3.0,
+        "max_positions": 3,
+        "one_per_sector": True,
+        "premium_stop_pct": 25.0,
+        "cooldown_minutes": 15,
+        "min_score": 80,
+        "strategies": ["SECTOR_OPEN_DRIVE", "GAP_REVERSAL_DRIVE", "PEAD_GAP_HOLD", "LIQUIDITY_SWEEP_FADE"],
+    },
     "replay": {"skip_confirmation_bar": False, "cost_bps": 10.0},
     "contracts": {"max_quote_age_seconds": 5, "max_trade_age_seconds": 120, "max_spread_pct": 1.0,
                   "delta_min": .5, "delta_max": .7, "min_days_to_expiry": 1,
@@ -53,7 +103,15 @@ DEFAULTS = {
 }
 
 
-SETUPS = ("OPENING_DRIVE", "PULLBACK", "COMPRESSION_RETEST")
+SETUPS = (
+    "OPENING_DRIVE",
+    "PULLBACK",
+    "COMPRESSION_RETEST",
+    "SECTOR_OPEN_DRIVE",
+    "GAP_REVERSAL_DRIVE",
+    "PEAD_GAP_HOLD",
+    "LIQUIDITY_SWEEP_FADE",
+)
 EXIT_KEYS = ("time_stop_minutes", "progress_minutes", "min_progress_r", "trail_activate_r", "trail_distance_r")
 
 
@@ -215,6 +273,23 @@ def load_config(path: str | Path | None = None) -> dict:
     if not (session["open"] < session["entry_start"] <= session["last_entry"]
             < session["flat_at"] <= session["continuous_close"]):
         raise ValueError("Session entry/exit times must be ordered within continuous trading")
+    ap = result["auto_paper"]
+    if not isinstance(ap.get("enabled"), bool):
+        raise ValueError("auto_paper.enabled must be true or false")
+    if not isinstance(ap.get("one_per_sector"), bool):
+        raise ValueError("auto_paper.one_per_sector must be true or false")
+    number("auto_paper", "reference_capital", minimum=0, strict_min=True)
+    for key in ("per_trade_pct", "max_open_risk_pct", "max_premium_pct",
+                "max_total_premium_pct", "daily_loss_pct", "premium_stop_pct"):
+        number("auto_paper", key, minimum=0, maximum=100, strict_min=True)
+    number("auto_paper", "max_positions", minimum=1, integer=True)
+    number("auto_paper", "daily_loss_r", minimum=0, strict_min=True)
+    number("auto_paper", "cooldown_minutes", minimum=0)
+    number("auto_paper", "min_score", minimum=0, maximum=100)
+    ap_strats = ap.get("strategies")
+    if (not isinstance(ap_strats, list) or len(set(ap_strats)) != len(ap_strats)
+            or any(name not in SETUPS for name in ap_strats)):
+        raise ValueError(f"auto_paper.strategies must list distinct setups from {SETUPS}")
     return result
 
 

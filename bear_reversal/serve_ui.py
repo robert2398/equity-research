@@ -341,6 +341,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("JSON object expected")
                 service = _fno_service()
                 close = re.fullmatch(r"/api/fno/trades/([a-fA-F0-9]{32})/close", path)
+                auto_close = re.fullmatch(r"/api/fno/auto-ledger/([a-fA-F0-9]{32})/close", path)
                 if path == "/api/fno/scan":
                     self._json(service.scan())
                 elif path == "/api/fno/trades/open":
@@ -349,6 +350,12 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(service.open_paper_trade(body))
                 elif close:
                     self._json(service.close_trade(close.group(1), body))
+                elif path == "/api/fno/auto-ledger/toggle":
+                    if not isinstance(body.get("enabled"), bool):
+                        raise ValueError("enabled must be true or false")
+                    self._json(service.set_auto_paper_enabled(body["enabled"]))
+                elif auto_close:
+                    self._json(service.close_auto_trade(auto_close.group(1), body))
                 else:
                     self._json({"error": "not found"}, 404)
             except KeyError as error:
@@ -405,6 +412,8 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(service.candidates())
                 elif path == "/api/fno/trades":
                     self._json(service.trades())
+                elif path == "/api/fno/auto-ledger":
+                    self._json(service.auto_ledger())
                 elif chart:
                     self._json(service.chart(chart.group(1), qs.get("interval", ["5minute"])[0]))
                 elif contracts:

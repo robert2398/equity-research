@@ -218,29 +218,33 @@ def dispatch(args):
 
         monitor_thread = threading.Thread(target=watch_risk, name="fno-risk-monitor", daemon=True)
         monitor_thread.start()
-        print("F&O assistant running. Open http://localhost:8123/#fno. Ctrl+C stops monitoring.", flush=True)
-        previous_minute, last_opening, last_full = None, None, None
+        print("F&O Quant V3 assistant running (auto-paper enabled). Open http://localhost:8123/#fno. Ctrl+C stops monitoring.", flush=True)
+        previous_minute, last_opening, last_pead, last_full = None, None, None, None
         try:
             while not stop.is_set():
                 now = local_time()
                 minute = now.floor("min")
                 pending = service.opening_scan_pending(now)
                 if pending and (last_opening is None or (now - last_opening).total_seconds() >= 2):
-                    # The opening drive is decided once, seconds after the first candle.
-                    # Its light pass repeats every couple of seconds until nearly every
-                    # stock's first candle has arrived.
                     state = service.scan_opening(now)
                     detail = f" ({state['note']})" if state.get("note") else ""
-                    print(f"{now.strftime('%H:%M:%S')} IST | opening drive: {state['armed']} armed{detail}", flush=True)
+                    print(f"{now.strftime('%H:%M:%S')} IST | opening quant scan: {state['armed']} armed{detail}", flush=True)
                     last_opening = local_time()
                     pending = service.opening_scan_pending(last_opening)
-                # The slower full scan waits for that ranking, but never so long that
-                # its own snapshot would be reported stale.
+                pead_pending = service.pead_scan_pending(now)
+                if pead_pending and (last_pead is None or (now - last_pead).total_seconds() >= 2):
+                    state = service.scan_pead(now)
+                    detail = f" ({state['note']})" if state.get("note") else ""
+                    print(f"{now.strftime('%H:%M:%S')} IST | PEAD 09:30 scan: {state['armed']} armed{detail}", flush=True)
+                    last_pead = local_time()
+                    pead_pending = service.pead_scan_pending(last_pead)
                 overdue = last_full is not None and (now - last_full).total_seconds() >= 75
                 if (now.second >= config["data"]["finalization_seconds"] and minute != previous_minute
-                        and (not pending or overdue)):
+                        and (not (pending or pead_pending) or overdue)):
                     snapshot = service.scan(now)
-                    print(f"{now.strftime('%H:%M:%S')} IST | CE {len(snapshot['ce'])} PE {len(snapshot['pe'])} | {len(snapshot.get('watchlist', []))} stocks", flush=True)
+                    auto = service._auto_status_summary(now)
+                    auto_txt = f" | auto-paper {'ON' if auto['enabled'] else 'OFF'} {auto['open_count']} open / {auto['closed_count']} closed (₹{auto['session_realized_pnl']:+,.0f})"
+                    print(f"{now.strftime('%H:%M:%S')} IST | CE {len(snapshot['ce'])} PE {len(snapshot['pe'])}{auto_txt}", flush=True)
                     previous_minute, last_full = minute, local_time()
                 stop.wait(1)
         except KeyboardInterrupt:

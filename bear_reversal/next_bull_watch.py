@@ -46,7 +46,8 @@ LAB_JSON = HERE / "ui_data" / "bagger_lab.json"
 
 ROW_COLS = ["symbol", "close", "price", "mcap_cr", "rs126", "rs252", "turnover_cr", "turnover_accel",
             "thrust_count_63d", "deliv_ratio", "dd3y", "near52", "off_low52", "ret6m",
-            "above200", "hi52_break_20d", "tight10", "ret1m"]
+            "above50", "above200", "hi52_break_20d", "tight10", "ret1m",
+            "vol63", "r2_63", "ext20", "ext50", "uc_signal"]
 FUND_MAX_AGE = 120           # days: refresh a listed name's screener fundamentals after this
 
 PHASE_NOTE = {
@@ -61,12 +62,17 @@ PHASE_NOTE = {
 }
 
 
-def _score(df: pd.DataFrame) -> pd.Series:
-    """Ordering only (not separately validated beyond the RS>=95 tier)."""
-    return (df["rs126"]
-            + 10 * np.log2(df["turnover_accel"].clip(1, 4))
-            + 5 * (df["close"] <= 100)
-            + 2 * df["thrust_count_63d"].clip(0, 3)).round(1)
+def _score(df: pd.DataFrame, graded: pd.DataFrame | None = None) -> pd.Series:
+    """V2 Quality Score (0-100): smooth low-vol trend + tight non-extended entry + valuation/quality
+    + size hygiene (quality_score.py). Replaces the old RS/accel score which had negative Rank IC."""
+    from quality_score import score_nextbull
+    merged = df.copy()
+    if graded is not None:
+        g = graded.reindex(df.index)
+        for col in g.columns:
+            if col not in merged.columns:
+                merged[col] = g[col]
+    return score_nextbull(merged)
 
 
 def _graded(df: pd.DataFrame, when, phase: str) -> pd.DataFrame:
@@ -89,13 +95,33 @@ def _graded(df: pd.DataFrame, when, phase: str) -> pd.DataFrame:
     F = fund_features(X).set_index("key")
     G = grade(F, phase)
     keep = ["has_fund", "fy", "sales_g", "np", "opm", "roce", "de", "prom", "prom_chg", "inst", "pe", "ps",
-            "cfo3_neg"]
+            "pb", "cfo3_neg"]
     return pd.concat([F[[k for k in keep if k in F]], G], axis=1)
 
 
+def _warnings(r: dict) -> list[str]:
+    from quality_score import NB_MIN_QUALITY
+    w = []
+    if r.get("uc_signal"):
+        w.append("upper-circuit locked")
+    if r.get("score") is not None and r["score"] < NB_MIN_QUALITY:
+        w.append(f"quality {r['score']:.0f} < {NB_MIN_QUALITY:.0f}")
+    if r.get("above50") is False:
+        w.append("below 50-DMA")
+    if r.get("above200") is False:
+        w.append("below 200-DMA")
+    if r.get("ext50") is not None and r["ext50"] >= 0.25:
+        w.append(f"+{r['ext50']*100:.0f}% above 50-DMA")
+    if r.get("near52") is not None and r["near52"] < 0.85:
+        w.append(f"{(r['near52'] - 1)*100:.0f}% off 52w high")
+    return w
+
+
 def _rows(df: pd.DataFrame, days_on: pd.Series | None = None, graded: pd.DataFrame | None = None) -> list[dict]:
-    out = df[ROW_COLS].copy()
-    out["score"] = _score(df)
+    cols = [c for c in ROW_COLS if c in df.columns]
+    out = df[cols].copy()
+    out["score"] = _score(df, graded)
+    out["quality_score"] = out["score"]
     out["tier"] = np.where(df["rs126"] >= 95, "A", "B")
     # market-cap layer: signal + mcap <= Rs 1,000 cr lifted 10x hits in both lab halves
     from bagger_lab import SMALL_CAP
@@ -110,7 +136,10 @@ def _rows(df: pd.DataFrame, days_on: pd.Series | None = None, graded: pd.DataFra
         out = out.sort_values(["_g", "score"], ascending=[True, False]).drop(columns="_g")
     else:
         out = out.sort_values("score", ascending=False)
-    return json.loads(out.round(3).to_json(orient="records"))
+    recs = json.loads(out.round(3).to_json(orient="records"))
+    for r in recs:
+        r["warnings"] = _warnings(r)
+    return recs
 
 
 def _backtest_summary() -> dict | None:
@@ -195,13 +224,22 @@ def run(max_names: int = 40) -> dict:
     warm = _rows(feats[warming(feats)], None, graded)[:max_names]
     if ladder is not None:                            # size the names the grade calls a take, and
         from nextbull_lab import HARD_VETOES          # one-veto names once the market has proved itself
+        from quality_score import NB_MIN_QUALITY, NB_VETO_MIN_QUALITY
         size = market_ladder.stage_for("main", ladder)
         for r in signals:
+            sc = r.get("score")
+            uc = bool(r.get("uc_signal"))
             if size and r.get("grade") in ("A+", "A"):
-                r.update(size)
+                if not uc and (sc is None or sc >= NB_MIN_QUALITY):
+                    r.update(size)
+                else:
+                    r["quality_blocked"] = True
             elif r.get("grade") == "X":
                 n_hard = sum(v in HARD_VETOES for v in r.get("vetoes") or [])
-                r.update(market_ladder.stage_for("main", ladder, vetoed=True, n_vetoes=n_hard) or {})
+                if not uc and (sc is None or sc >= NB_VETO_MIN_QUALITY):
+                    r.update(market_ladder.stage_for("main", ladder, vetoed=True, n_vetoes=n_hard) or {})
+                elif n_hard == 1:
+                    r["quality_blocked"] = True
 
     # research-dossier facts for every listed name (no LLM; research_dossier.py)
     from research_dossier import facts

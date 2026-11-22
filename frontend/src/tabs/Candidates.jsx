@@ -46,10 +46,11 @@ function SmeMomentum({ sm, legacy, list, onOpen }) {
           Each buy shows the size for today&apos;s rung; earlier buys are topped up in the Signal Ledger when the market climbs.</div>}
         <table>
           <thead><tr>
-            <th>Status</th><th>Symbol</th><th title="breakout session · sessions ago">Breakout</th>
+            <th>Status</th><th title="V2 SME Quality Score (0-100): tight 120d base + non-extended + breakout volume + promoter holding + balance sheet">Score</th>
+            <th>Symbol</th><th title="breakout session · sessions ago">Breakout</th>
             <th title="prior 1-year closing high, as quoted today">Pivot ₹</th><th>Close ₹</th>
             <th title="close vs the pivot (buys) · distance up to the pivot (basing)">vs pivot</th>
-            <th title="breakout-day volume vs its 50-day median">Vol</th><th title="median daily traded value, 60 sessions">Liquidity ₹cr</th>
+            <th title="breakout-day volume vs its 50-day median (min 2.0x)">Vol</th><th title="median daily traded value, 60 sessions">Liquidity ₹cr</th>
             <th title="6-month return rank among eligible SME stocks">RS vs SME</th>
             <th title="track it in the Signal Ledger (tagged SME, priority P4)">Ledger</th>
           </tr></thead>
@@ -57,9 +58,14 @@ function SmeMomentum({ sm, legacy, list, onOpen }) {
             {[...(buy.signals || []), ...(buy.basing || [])].map((n) => (
               <tr key={n.symbol} onClick={() => onOpen(n.symbol)}>
                 <td><span className={`pill ${n.status === 'BUY' ? 'green' : n.status === 'BREAKOUT' ? 'amber' : n.status === 'FAILED' ? 'red' : 'grey'}`}
-                  title={n.why_not || (n.status === 'BASING' ? 'listed > 1 year, within 10% below its pivot — a breakout on 1.5x volume would make it a buy' : 'buy window open')}>
+                  title={n.why_not || (n.status === 'BASING' ? 'listed > 1 year, within 10% below its pivot — a breakout on 2.0x volume would make it a buy' : 'buy window open')}>
                   {n.status.toLowerCase()}</span> <SizePill r={n} /></td>
-                <td>{n.symbol}</td>
+                <td title={n.warnings?.length ? n.warnings.join(' · ') : 'V2 SME Quality Score (0-100)'}>
+                  {n.score != null ? <b className={n.score >= 55 ? 'pos' : ''}>{Math.round(n.score)}</b> : <span className="mut">–</span>}
+                </td>
+                <td>{n.symbol}
+                  {!!n.warnings?.length && <span className="pill amber" style={{ marginLeft: 4 }} title={n.warnings.join(' · ')}>{n.t2t ? 'T2T' : '!'}</span>}
+                </td>
                 <td>{n.breakout_date ? `${n.breakout_date} · ${n.sessions_ago}d` : '–'}</td>
                 <td>{n.pivot ?? '–'}</td><td>{n.close ?? '–'}</td>
                 <td className={n.status === 'BASING' ? 'mut' : (n.vs_pivot >= 0 ? 'pos' : 'neg')}>
@@ -73,7 +79,7 @@ function SmeMomentum({ sm, legacy, list, onOpen }) {
               </tr>
             ))}
             {!(buy.signals || []).length && !(buy.basing || []).length
-              && <tr><td colSpan={10} className="mut">no SME breakouts or bases today</td></tr>}
+              && <tr><td colSpan={11} className="mut">no SME breakouts or bases today</td></tr>}
           </tbody>
         </table>
         <div className="small" style={{ marginTop: 6 }}>{buy.note}</div>

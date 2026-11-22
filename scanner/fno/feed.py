@@ -315,6 +315,9 @@ class FnoFeed:
         for trade in self.store.trades(statuses=["OPEN", "EXIT_DUE"]):
             if trade.get("contract", {}).get("token") is not None:
                 option_tokens.add(int(trade["contract"]["token"]))
+        for trade in self.store.auto_trades(statuses=["OPEN", "EXIT_DUE"]):
+            if trade.get("contract", {}).get("token") is not None:
+                option_tokens.add(int(trade["contract"]["token"]))
         desired = self._base_tokens | (option_tokens & set(self._tokens))
         add, remove = desired - self._subscribed, self._subscribed - desired
         if add:

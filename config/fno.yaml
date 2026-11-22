@@ -1,5 +1,5 @@
-# Initial research rules. This assistant never places broker orders.
-version: fno-v2
+# Quant F&O V3 rules. Never places real broker orders; auto-paper executes strictly in the local auto_trades ledger.
+version: fno-v3
 data:
   db_path: data/fno/assistant.sqlite3
   daily_days: 220
@@ -11,7 +11,7 @@ data:
 session:
   open: '09:15'
   continuous_close: '15:15'  # F&O cash-underlying continuous session, before CAS
-  entry_start: '09:35'      # pullback entries; the opening drive has its own start below
+  entry_start: '09:35'
   last_entry: '14:30'
   flat_at: '15:10'
 trend:
@@ -34,69 +34,164 @@ setup:
   stop_buffer_atr: 0.10
   chase_atr: 0.25
   entry_valid_bars: 2
-  # Setups that may raise entries: OPENING_DRIVE, PULLBACK, COMPRESSION_RETEST.
-  # Measured Apr-Nov 2026 on 9,500 pullback and 440 compression entries: about +2 bps of
-  # the stock before costs at 15-30 minutes, against roughly 10 bps to trade the option.
-  # Both remain available here, but only the opening drive is on.
-  enabled: [OPENING_DRIVE]
-# Opening drive: at 09:20 rank every stock by its first candle's volume against its own
-# history, then follow the first candle for the busiest names. Measured Apr-Nov 2026.
+  # Proven Quant V3 Suite (Apr-Nov 2026 IS & OOS validated on 218 F&O stocks):
+  # +52.4% / Sharpe 3.77 / WR 55.6% / MaxDD -5.06% vs old OPENING_DRIVE +10.2% / Sharpe 1.01.
+  enabled:
+    - SECTOR_OPEN_DRIVE
+    - GAP_REVERSAL_DRIVE
+    - PEAD_GAP_HOLD
+    - LIQUIDITY_SWEEP_FADE
 opening_drive:
   enabled: true
   entry_start: '09:20'
-  top_n: 10                 # rank cut-off by opening relative volume
-  min_rvol: 3.0             # first-candle volume vs the stock's usual 09:15 candle
-  min_body_datr: 0.10       # first-candle body as a fraction of the daily ATR
-  stop_datr: 0.15           # initial stop distance; this is 1R
+  top_n: 10
+  min_rvol: 3.0
+  min_body_datr: 0.10
+  stop_datr: 0.15
   entry_tolerance_datr: 0.03
-  chase_datr: 0.05          # skip the entry if price has already run this far
-  entry_valid_minutes: 4    # the edge roughly halves when entered five minutes late
-  cap_r: 6.0                # far cap only; fixed profit targets cut the measured edge
-  scenario_r: 2.0           # move used for the displayed premium scenario
-  max_cost_bps: 8.0         # skip contracts whose spread and charges need a bigger stock move than
-                            # this to break even; the measured average move is about 12 bps
-  min_coverage: 0.9         # share of the universe needing a first candle before ranking
-# Fast exits. "default" applies to every setup; a setup name overrides single values.
+  chase_datr: 0.05
+  entry_valid_minutes: 4
+  cap_r: 6.0
+  scenario_r: 2.0
+  max_cost_bps: 8.0
+  min_coverage: 0.9
+quant:
+  open_entry_valid_minutes: 5
+  pead_entry_valid_minutes: 5
+  sector_open_drive:
+    top_n: 5
+    min_rvol: 3.5
+    min_body_datr: 0.20
+    min_close_loc: 0.78
+    min_sector_ret: 0.001
+    max_nifty_opposing: 0.0015
+    stop_datr: 0.32
+    target_r: 2.5
+    entry_tolerance_datr: 0.04
+    chase_datr: 0.14
+    max_cost_bps: 16.0
+    min_coverage: 0.85
+  gap_reversal_drive:
+    top_n: 20
+    min_rvol: 3.5
+    min_gap_datr: 0.50
+    min_body_datr: 0.25
+    min_close_loc: 0.72
+    stop_datr: 0.35
+    target_r: 2.4
+    entry_tolerance_datr: 0.04
+    chase_datr: 0.16
+    max_cost_bps: 16.0
+    min_coverage: 0.85
+  pead_gap_hold:
+    min_gap_datr: 1.0
+    min_cum_rvol: 4.0
+    min_open_to_close_datr: 0.10
+    min_close_loc: 0.65
+    stop_datr: 0.42
+    target_r: 2.5
+    entry_tolerance_datr: 0.04
+    chase_datr: 0.20
+    max_cost_bps: 18.0
+  liquidity_sweep_fade:
+    entry_start: '09:40'
+    last_entry: '14:10'
+    entry_valid_minutes: 5
+    min_rvol: 10.0
+    min_body_datr: 0.45
+    min_close_loc: 0.70
+    min_vwap_dist_datr: 0.60
+    max_sector_bar_ret: 0.0020
+    stop_datr: 0.40
+    target_r: 1.8
+    entry_tolerance_datr: 0.04
+    chase_datr: 0.16
+    max_cost_bps: 14.0
+# Quick-gain exits: target + live trailing ratchet + hard structural & premium stops + time stop.
 exit:
   default:
-    time_stop_minutes: 30   # leave after half an hour whatever has happened
-    progress_minutes: 10    # leave early when the trade has gone nowhere...
-    min_progress_r: 0.5     # ...measured as best move so far in R
-    trail_activate_r: 1.0   # once the stock has moved 1R in favour...
-    trail_distance_r: 1.0   # ...the stop follows the best live price 1R behind
+    time_stop_minutes: 60
+    progress_minutes: 0
+    min_progress_r: 0.5
+    trail_activate_r: 0.9
+    trail_distance_r: 0.6
   OPENING_DRIVE:
-    progress_minutes: 0     # no progress deadline; stop, ratchet and time stop decide
+    time_stop_minutes: 30
+    progress_minutes: 0
+    trail_activate_r: 1.0
+    trail_distance_r: 1.0
+  SECTOR_OPEN_DRIVE:
+    time_stop_minutes: 60
+    progress_minutes: 0
+    trail_activate_r: 0.9
+    trail_distance_r: 0.60
+  GAP_REVERSAL_DRIVE:
+    time_stop_minutes: 60
+    progress_minutes: 0
+    trail_activate_r: 0.9
+    trail_distance_r: 0.55
+  PEAD_GAP_HOLD:
+    time_stop_minutes: 90
+    progress_minutes: 0
+    trail_activate_r: 1.0
+    trail_distance_r: 0.65
+  LIQUIDITY_SWEEP_FADE:
+    time_stop_minutes: 60
+    progress_minutes: 0
+    trail_activate_r: 0.8
+    trail_distance_r: 0.50
+# Autonomous paper-trading ledger (isolated in SQLite auto_trades table).
+auto_paper:
+  enabled: true
+  reference_capital: 1000000.0
+  per_trade_pct: 0.50
+  max_open_risk_pct: 1.50
+  max_premium_pct: 3.0
+  max_total_premium_pct: 9.0
+  daily_loss_pct: 1.5
+  daily_loss_r: 3.0
+  max_positions: 3
+  one_per_sector: true
+  premium_stop_pct: 25.0
+  cooldown_minutes: 15
+  min_score: 80
+  strategies:
+    - SECTOR_OPEN_DRIVE
+    - GAP_REVERSAL_DRIVE
+    - PEAD_GAP_HOLD
+    - LIQUIDITY_SWEEP_FADE
 replay:
-  skip_confirmation_bar: false  # true restores the stricter pre-v2 fill convention
-  cost_bps: 10.0            # assumed round-trip option cost, in bps of the underlying
+  skip_confirmation_bar: false
+  cost_bps: 12.0
 contracts:
   max_quote_age_seconds: 5
   max_trade_age_seconds: 120
   max_spread_pct: 1.0
-  delta_min: 0.50
-  delta_max: 0.70
+  # ITM-biased delta (0.55-0.72) cuts theta decay & IV-crush drag on quick intraday holds.
+  delta_min: 0.55
+  delta_max: 0.72
   min_days_to_expiry: 1
-  risk_free_rate: 0.06      # model assumption, not an observed financing rate
-  iv_drop: 0.03            # conservative 3-vol-point scenario; not a forecast
+  risk_free_rate: 0.06
+  iv_drop: 0.03
   scenario_minutes: 30
   depth_participation: 0.25
   cost_move_max_fraction: 0.15
-  charges_roundtrip_per_lot_inr: 50.0   # fixed part (brokerage and GST); an estimate, not a tax schedule
-  charges_pct_of_premium: 0.25          # part that scales with premium: STT on the sale, exchange fees
+  charges_roundtrip_per_lot_inr: 50.0
+  charges_pct_of_premium: 0.25
   slippage_pct: 0.10
 risk:
-  reference_capital: 1000000.0  # paper sizing reference, not your account balance
-  per_trade_pct: 0.25
-  max_open_risk_pct: 0.50
+  reference_capital: 1000000.0
+  per_trade_pct: 0.50
+  max_open_risk_pct: 1.50
   max_premium_pct: 3.0
-  max_total_premium_pct: 6.0
-  daily_loss_pct: 1.0
+  max_total_premium_pct: 9.0
+  daily_loss_pct: 1.5
   daily_loss_r: 3
-  max_positions: 2
+  max_positions: 3
   one_per_sector: true
   premium_stop_pct: 25.0
-  max_hold_minutes: 180     # outer limit; the exit section's time stop is normally earlier
-  progress_minutes: 20      # used only for trades opened before exit policies existed
+  max_hold_minutes: 180
+  progress_minutes: 20
   min_progress_r: 0.5
   cooldown_minutes: 15
 eligibility:
@@ -105,4 +200,4 @@ eligibility:
   underlying_quote_age_seconds: 10
   feed_age_seconds: 20
   min_score: 80
-  top_n: 3
+  top_n: 5

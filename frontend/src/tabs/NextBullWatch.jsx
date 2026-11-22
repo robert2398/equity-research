@@ -425,7 +425,7 @@ function StockTable({ rows, onOpen, isSignal, aiMeta, notes, busy, onAi, onDossi
           <th>#</th><th title="Next Bull lab grade: A+ / A = take, B = wait for the bull clock, X = vetoed · beside it, the position size for today's market ladder rung">Grade · size</th><th>Symbol</th><th>Close ₹</th><th title="NSE shares outstanding x close">Mcap ₹cr</th><th>RS 6m</th><th>RS 12m</th>
           <th>Turnover accel</th><th>Turnover ₹cr</th><th>Thrusts 63d</th><th>Off 3y high</th>
           <th>6M</th>{isSignal && <th title="consecutive sessions the buy signal has held">Signal age</th>}
-          <th>Score</th><th>Research</th>
+          <th title="V2 Quality Score (0-100): smooth low-vol trend + tight non-extended entry + valuation/fundamentals + size. Grade A+/A requires >= 50; 1-veto X requires >= 62">Score</th><th>Research</th>
         </tr></thead>
         <tbody>
           {rows.map((r, i) => (
@@ -437,6 +437,7 @@ function StockTable({ rows, onOpen, isSignal, aiMeta, notes, busy, onAi, onDossi
                 {r.tier === 'A' && <span className="pill hi" title="RS rank >= 95">A</span>}{' '}
                 {r.small && <span className="pill hi" title="market cap <= ₹1,000cr: small-cap layer">S</span>}{' '}
                 {isSignal && r.days_on <= FRESH_DAYS && <span className="pill green" title="signal fired in the last 3 sessions">NEW</span>}
+                {!!r.warnings?.length && <span className="pill amber" style={{ marginLeft: 4 }} title={r.warnings.join(' · ')}>!</span>}
               </td>
               <td>{fmtNum(r.close, 1)}</td>
               <td>{r.mcap_cr != null ? fmtNum(r.mcap_cr, 0) : '–'}</td>
@@ -448,7 +449,9 @@ function StockTable({ rows, onOpen, isSignal, aiMeta, notes, busy, onAi, onDossi
               <td className="neg">{fmtPct(r.dd3y, 0)}</td>
               <td className={r.ret6m >= 0 ? 'pos' : 'neg'}>{fmtPct(r.ret6m, 0)}</td>
               {isSignal && <td>{r.days_on}</td>}
-              <td><b>{fmtNum(r.score, 0)}</b></td>
+              <td title={r.warnings?.length ? r.warnings.join(' · ') : 'V2 Quality Score (0-100)'}>
+                <b className={r.score >= 50 ? 'pos' : 'neg'}>{fmtNum(r.score, 0)}</b>
+              </td>
               <td onClick={(e) => e.stopPropagation()}>
                 <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
                   {isSignal && ledgerOf && (

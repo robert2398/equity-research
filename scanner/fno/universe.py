@@ -82,6 +82,11 @@ def parse_ban_csv(text: str, as_of, *, dated_source=False) -> list[str]:
     lines = text.splitlines()
     start = next((i for i, line in enumerate(lines) if "symbol" in line.lower()), None)
     if start is None:
+        # NSE's live fo_secban.csv uses numbered rows: "Securities in Ban For Trade Date 19-NOV-2026:\n1,KAYNES"
+        numbered = [m.group(1).strip().upper() for line in lines
+                    if (m := re.match(r"^\s*\d+\s*,\s*([A-Za-z0-9&\-_.]+)\s*$", line))]
+        if numbered:
+            return sorted({s for s in numbered if s not in {"", "NIL", "NONE", "-"}})
         # An official, dated no-securities statement is meaningful, arbitrary text is not.
         if re.search(r"\b(nil|none|no securities)\b", text, re.I):
             return []
@@ -106,14 +111,21 @@ def fetch_references(now, config: dict) -> dict:
         return ref
     timeout = float(config.get("data", {}).get("reference_timeout_seconds", 10))
     dated_url = "https://nsearchives.nseindia.com/content/fo/fo_secban_" + now.strftime("%d%m%Y") + ".csv"
+    live_url = "https://nsearchives.nseindia.com/content/fo/fo_secban.csv"
     with httpx.Client(timeout=timeout, follow_redirects=True, headers=HEADERS) as http:
-        try:
-            response = http.get(dated_url)
-            response.raise_for_status()
-            ref["banned"] = parse_ban_csv(response.text, day, dated_source=True)
-            ref.update(ban_verified=True, ban_as_of=day)
-            ref["sources"]["ban"] = dated_url
-        except Exception:
+        ban_ok = False
+        for url, is_dated in ((dated_url, True), (live_url, False)):
+            try:
+                response = http.get(url)
+                response.raise_for_status()
+                ref["banned"] = parse_ban_csv(response.text, day, dated_source=is_dated)
+                ref.update(ban_verified=True, ban_as_of=day)
+                ref["sources"]["ban"] = url
+                ban_ok = True
+                break
+            except Exception:
+                continue
+        if not ban_ok:
             ref["errors"].append("Applicable dated NSE ban list unavailable; import verified references")
         try:
             # Establish official NSE session cookies before JSON requests.

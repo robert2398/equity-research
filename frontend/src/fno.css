@@ -8,7 +8,13 @@
 .fno-run-help summary { cursor: pointer; font-weight: 650; }
 .fno-run-help p { margin: 9px 0 5px; color: var(--muted); }
 .fno-run-help code { display: inline-block; padding: 3px 7px; border-radius: 5px; color: #a7c7ff; background: var(--bg); overflow-wrap: anywhere; }
-#fno-scanner, #fno-stock-charts, #fno-paper-ledger, #fno-paper-order { scroll-margin-top: 65px; }
+#fno-scanner, #fno-stock-charts, #fno-auto-ledger, #fno-paper-ledger, #fno-paper-order { scroll-margin-top: 65px; }
+.fno-quant-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin-bottom: 14px; }
+.fno-quant-card { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; background: var(--panel); }
+.fno-quant-card .head { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 4px; }
+.fno-quant-card .meta { color: var(--muted); font-size: 11px; line-height: 1.45; }
+.fno-auto-ledger { margin-top: 14px; border-color: #2b6544; }
+.fno-strat-table { margin: 10px 0 14px; }
 .fno-chart-title { margin: 12px 0 10px; }
 .fno-chart-title h2 { outline: none; }
 .fno-alert { border: 1px solid var(--border); border-radius: 9px; padding: 11px 14px; margin-bottom: 12px; background: var(--panel); }

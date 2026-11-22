@@ -354,6 +354,7 @@ export default function FnoAssistant() {
   const scannerRef = useRef(null);
   const chartSectionRef = useRef(null);
   const chartTitleRef = useRef(null);
+  const autoLedgerRef = useRef(null);
   const ledgerRef = useRef(null);
   const closeRef = useRef(null);
   const alive = useRef(true);
@@ -365,12 +366,13 @@ export default function FnoAssistant() {
     inFlight.current = true;
     controller.current = new AbortController();
     try {
-      const [status, candidates, trades] = await Promise.all([
+      const [status, candidates, trades, autoLedger] = await Promise.all([
         request('/api/fno/status', { signal: controller.current.signal }),
         request('/api/fno/candidates', { signal: controller.current.signal }),
         request('/api/fno/trades', { signal: controller.current.signal }),
+        request('/api/fno/auto-ledger', { signal: controller.current.signal }).catch(() => null),
       ]);
-      if (alive.current) { setData({ status, candidates, trades }); setError(null); setClock(Date.now()); }
+      if (alive.current) { setData({ status, candidates, trades, autoLedger }); setError(null); setClock(Date.now()); }
     } catch (failure) {
       if (alive.current && failure.name !== 'AbortError') setError(failure.message);
     } finally { inFlight.current = false; }
@@ -388,6 +390,13 @@ export default function FnoAssistant() {
   const candidates = data?.candidates || {};
   const trades = data?.trades?.trades || [];
   const risk = data?.trades?.risk || {};
+  const autoLedger = data?.autoLedger || {};
+  const autoTrades = autoLedger.trades || [];
+  const autoRisk = autoLedger.risk || {};
+  const autoSummary = autoLedger.summary || {};
+  const autoStrategies = autoLedger.by_strategy || [];
+  const autoOpen = autoTrades.filter((t) => ['OPEN', 'EXIT_DUE'].includes(t.status));
+  const autoClosed = autoTrades.filter((t) => t.status === 'CLOSED');
   const ce = candidates.ce || [];
   const pe = candidates.pe || [];
   const watch = candidates.watchlist || [];
@@ -444,17 +453,45 @@ export default function FnoAssistant() {
     } finally { if (alive.current) setBusy(null); }
   };
 
+  const toggleAutoPaper = async () => {
+    setBusy('auto-toggle');
+    try {
+      await request('/api/fno/auto-ledger/toggle', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: !autoLedger.enabled }),
+      });
+      setNotice(!autoLedger.enabled ? 'Autonomous F&O paper trading ENABLED.' : 'Autonomous F&O paper trading PAUSED.');
+      await refresh();
+    } catch (failure) { setError(failure.message); }
+    finally { if (alive.current) setBusy(null); }
+  };
+  const closeAutoTrade = async (trade) => {
+    setBusy(`auto-close-${trade.id}`);
+    try {
+      await request(`/api/fno/auto-ledger/${encodeURIComponent(trade.id)}/close`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason: 'MANUAL_FLATTEN' }),
+      });
+      setNotice(`Auto-paper position ${trade.symbol} ${trade.side} flattened.`);
+      await refresh();
+    } catch (failure) { setError(failure.message); }
+    finally { if (alive.current) setBusy(null); }
+  };
+
   return <div className="fno-assistant">
-    <div className="fno-title-row"><div><h1>F&O Assistant</h1>
-      <div className="sub">Opening drive · Fast exits · CE / PE · Intraday</div></div>
+    <div className="fno-title-row"><div><h1>F&O Quant Assistant</h1>
+      <div className="sub">Quant V3 · Sector Open Drive · Gap Reversal · PEAD Gap Hold · Liquidity Sweep Fade · Autonomous Paper Execution</div></div>
       <div className="fno-actions"><span className="small">Updates every 15 seconds</span>
         <button type="button" className="btn" disabled={!!busy} onClick={scan}>{busy === 'scan' ? 'Scanning...' : 'Scan stored data'}</button>
         <button type="button" className="btn ghost" onClick={refresh}>Refresh</button></div></div>
 
     <nav className="fno-subnav" aria-label="F&O sections">
       <button type="button" className="btn" onClick={() => scrollTo(scannerRef.current)}>Scanner</button>
+      <button type="button" className="btn primary" onClick={() => scrollTo(autoLedgerRef.current)}>Auto-Paper Ledger · {autoOpen.length} open</button>
       <button type="button" className="btn" onClick={() => scrollTo(chartSectionRef.current)}>Stock charts{selectedSymbol ? ` · ${selectedSymbol}` : ''}</button>
-      <button type="button" className="btn primary" onClick={() => scrollTo(ledgerRef.current)}>Paper ledger · {paperOpen.length} open</button>
+      <button type="button" className="btn" onClick={() => scrollTo(ledgerRef.current)}>Manual / Watchlist Ledger · {paperOpen.length} open</button>
     </nav>
     <details className="panel fno-run-help"><summary>How to run and refresh automatically</summary>
       <p>Keep the scanner running in a terminal. It scans completed stock candles every minute and monitors open trade exits about once a second. This page refreshes every 15 seconds.</p>
@@ -493,8 +530,68 @@ export default function FnoAssistant() {
       <CandidatesTable side="CE" rows={ce} selectedKey={selectedKey} onSelect={select} />
       <CandidatesTable side="PE" rows={pe} selectedKey={selectedKey} onSelect={select} />
     </div>
-    <p className="small fno-timing">Scan as of {dateTime(candidates.as_of || status.as_of)} IST · Entries need a completed 5-minute signal and a suitable contract. Scores rank evidence; they are not probabilities.
+    <p className="small fno-timing">Scan as of {dateTime(candidates.as_of || status.as_of)} IST · Active Quant V3 strategies: {(status.config?.setups || []).map(label).join(' · ')}.
       {status.config?.session && <><br /><SessionRules config={status.config} opening={status.opening_drive} /></>}</p>
+
+    {!!autoStrategies.length && <div className="fno-quant-grid" aria-label="Quant V3 active strategies">
+      {autoStrategies.map((st) => <div className="fno-quant-card" key={st.setup}>
+        <div className="head"><b>{st.label}</b><span className="pill hi">{st.window}</span></div>
+        <div className="meta">{st.style}</div>
+        <div className="meta">{st.backtest_summary}</div>
+        <div className="meta">Live paper: <b>{st.open}</b> open · <b>{st.closed}</b> closed · P&L <b className={Number(st.realized_pnl) < 0 ? 'neg' : 'pos'}>₹{number(st.realized_pnl, 0)}</b>{st.win_rate != null ? ` · WR ${number(st.win_rate, 1)}%` : ''}</div>
+      </div>)}
+    </div>}
+
+    <section className="panel fno-auto-ledger" ref={autoLedgerRef} id="fno-auto-ledger" aria-label="Separate F&O Auto-Paper Ledger">
+      <div className="fno-section-head">
+        <div><h2>F&O Auto-Paper Ledger</h2>
+          <div className="small">Separate autonomous paper book · Auto-enters qualifying Quant V3 CE/PE signals with stop-loss & target, trails live, and self-exits on criteria</div></div>
+        <div className="fno-actions">
+          <span className={`pill ${autoLedger.enabled ? 'green' : 'amber'}`}>{autoLedger.enabled ? 'AUTO-TRADE ON' : 'AUTO-TRADE PAUSED'}</span>
+          <button type="button" className={`btn ${autoLedger.enabled ? 'warn' : 'primary'}`} disabled={busy === 'auto-toggle'} onClick={toggleAutoPaper}>
+            {busy === 'auto-toggle' ? 'Updating...' : autoLedger.enabled ? 'Pause auto-paper' : 'Enable auto-paper'}
+          </button>
+        </div>
+      </div>
+
+      <div className="fno-ledger-summary">
+        <span>Virtual Equity <b className={Number(autoRisk.equity) < Number(autoRisk.starting_capital) ? 'neg' : 'pos'}>₹{number(autoRisk.equity, 0)}</b></span>
+        <span>Total Return <b className={Number(autoSummary.total_return_pct) < 0 ? 'neg' : 'pos'}>{number(autoSummary.total_return_pct, 2)}%</b></span>
+        <span>Realized P&L <b className={Number(autoRisk.total_realized_pnl) < 0 ? 'neg' : 'pos'}>₹{number(autoRisk.total_realized_pnl, 0)}</b></span>
+        <span>Session P&L <b className={Number(autoRisk.session_realized_pnl) < 0 ? 'neg' : 'pos'}>₹{number(autoRisk.session_realized_pnl, 0)}</b></span>
+        <span>Open P&L <b className={autoRisk.unrealized_pnl == null ? 'mut' : Number(autoRisk.unrealized_pnl) < 0 ? 'neg' : 'pos'}>{autoRisk.unrealized_pnl == null ? '—' : `₹${number(autoRisk.unrealized_pnl, 0)}`}</b></span>
+        <span>Positions <b>{autoOpen.length} / {autoRisk.max_positions ?? 3}</b></span>
+        <span>Closed <b>{autoClosed.length}</b>{autoSummary.win_rate != null ? ` · WR ${number(autoSummary.win_rate, 1)}%` : ''}{autoSummary.profit_factor != null ? ` · PF ${number(autoSummary.profit_factor, 2)}` : ''}</span>
+        {autoRisk.halted && <span className="pill red">DAILY LOSS HALT ACTIVE</span>}
+      </div>
+
+      {!autoTrades.length ? <p className="fno-empty">No autonomous paper trades yet. Keep <code>python -m scanner fno run</code> running during market hours — qualifying Quant V3 CE/PE signals will auto-enter with stop-loss and self-exit here.</p> : <div className="fno-scroll"><table>
+        <thead><tr><th>Stock / Strategy</th><th>Contract</th><th>Status</th><th>Qty</th><th>Entry Prem</th><th>Live / Exit</th><th>P&L (ROI)</th><th>SL / Trail / Tgt</th><th>Held</th><th>Exit Criterion</th><th /></tr></thead>
+        <tbody>{[...autoTrades].sort((a, b) => Number(['OPEN', 'EXIT_DUE'].includes(b.status)) - Number(['OPEN', 'EXIT_DUE'].includes(a.status))).map((trade) => {
+          const active = ['OPEN', 'EXIT_DUE'].includes(trade.status);
+          const elapsed = Math.max(0, (timestamp(trade.closed_at) || clock) - timestamp(trade.opened_at));
+          const pnl = active ? trade.unrealized_pnl : trade.realized_pnl;
+          const costBasis = Number(trade.entry_premium) * Number(trade.quantity);
+          const roi = active ? (pnl != null && costBasis > 0 ? 100 * Number(pnl) / costBasis : null) : trade.roi_pct;
+          return <tr key={trade.id}>
+            <td><button type="button" className="fno-symbol" onClick={() => select(watch.find((row) => row.symbol === trade.symbol) || { symbol: trade.symbol, side: trade.side })}>{trade.symbol} {trade.side}</button>
+              <div className="small">{label(trade.setup)} · Sc {number(trade.score, 0)}</div>
+              <div className="small">Spot {number(trade.last_underlying ?? trade.entry_underlying)}</div></td>
+            <td><div className="small">{trade.contract?.tradingsymbol || trade.contract?.symbol || '—'}</div>
+              <div className="small">Δ {number(trade.contract?.delta, 2)} · {trade.lots || 1} lot</div></td>
+            <td><StatusPill status={trade.status} />{active && trade.ratchet_active && <div className="small pos">Trailing active</div>}{active && trade.monitoring_impaired && <div className="small neg">Quote stale</div>}</td>
+            <td>{number(trade.quantity, 0)}</td>
+            <td>₹{number(trade.entry_premium)}<div className="small">{dateTime(trade.opened_at)}</div></td>
+            <td>₹{number(active ? trade.last_bid : trade.exit_premium)}<div className="small">{active ? 'Live bid' : dateTime(trade.closed_at)}</div></td>
+            <td className={Number(pnl) < 0 ? 'neg' : 'pos'}>₹{number(pnl, 0)}<div className="small">{roi != null ? `${Number(roi) >= 0 ? '+' : ''}${number(roi, 1)}%` : '—'}</div></td>
+            <td><div>SL {number(trade.current_stop)}</div><div className="small">Tgt {number(trade.target)} · Prem SL ₹{number(trade.premium_stop)}</div></td>
+            <td>{Number.isFinite(elapsed) ? `${Math.floor(elapsed / 60000)}m` : '—'}</td>
+            <td className="fno-reason-cell">{label(trade.close_reason || trade.exit_reason || (active ? 'Auto-monitoring' : 'Closed'))}</td>
+            <td>{active && <button type="button" className="btn xs warn" disabled={busy === `auto-close-${trade.id}`} onClick={() => closeAutoTrade(trade)}>Flatten</button>}</td>
+          </tr>;
+        })}</tbody>
+      </table></div>}
+    </section>
 
     <section className="fno-detail-section" ref={chartSectionRef} id="fno-stock-charts" aria-label="Selected stock charts and trade plan">
     <div className="fno-section-head fno-chart-title"><h2 ref={chartTitleRef} tabIndex="-1">{selectedSymbol ? `${selectedSymbol} · Charts and trade plan` : 'Stock charts'}</h2>

@@ -79,36 +79,33 @@ PENDING = ("RESEARCHING", "WAIT")
 OPEN = ("NEW", *PENDING)
 QUEUE_MAX_PRIORITY = 5
 QUEUE_SIGNAL_AGE = 5   # first signal today is age 0; ages 0-4 qualify
-# Main-board episodes queue by their Next Bull grade (nextbull_lab.grade). Evidence: every signal
-# 2016-24 traded at the signal close, 50% trailing stop or 2 years (reports/NEXT_BULL_LAB.md):
-# median trade and share that doubled within 2y. The old small cap / tier A groups did not hold
-# trade by trade (P1 median -19%), so they are tags only now.
-PRIORITY = {1: ("grade A+", "median +45% · 58% doubled in 2y (112 trades)"),
-            2: ("grade A", "median +38% · 54% doubled in 2y (154 trades)"),
-            6: ("grade B — clock not ready, wait", "median −19% · 32% doubled in 2y (263 trades)"),
+# Cross-scan priority hierarchy (2026-11-19 return-focused 20-slot portfolio audit: Rs 10L -> 121.6L,
+# +45.1% CAGR vs +38.0% baseline): P1 IPO A, P2 Next Bull A+ (Q2>=50), P3 Next Bull A (Q2>=50),
+# P4 SME BUY (Vol>=2x, Prom>=50%), P5 Next Bull 1-Veto X (Q2>=62 in ProveIt/Confirmed) & IPO B (t>=25).
+PRIORITY = {2: ("grade A+ (quality ≥ 50)", "2016-26 standalone: +28.0% CAGR · −26.5% MaxDD · 61% wins"),
+            3: ("grade A (quality ≥ 50)", "median +46% · 70% wins when quality ≥ 50 (199 trades)"),
+            6: ("grade B / quality < 50 — wait", "clock not ready or V2 quality score below 50"),
             7: ("grade X — hard veto, skip", "median −10% · 39% doubled in 2y (522 trades)")}
-GRADE_PRIORITY = {"A+": 1, "A": 2, "B": 6, "X": 7}
+GRADE_PRIORITY = {"A+": 2, "A": 3, "B": 6, "X": 7}
 UNGRADED = 6         # grade could not be computed: wait, like B
-IPO_PRIORITY = {"A": 3, "B": 5}
+IPO_PRIORITY = {"A": 1, "B": 5}
 SME_PRIORITY = 4
 BEAR_PRIORITY = 5   # sorting bucket; displayed as BR, independent of Next Bull grades
 # A grade X name is P7 (skip). Once the market ladder is in prove it / confirmed, a name with one
-# hard veto is taken at a reduced size instead (market_ladder `veto`), and queues here.
+# hard veto and V2 quality >= 62 is taken at a reduced size instead (market_ladder `veto`), and queues here.
 VETO_PRIORITY = 5
 VETO_RULE = {"priority": VETO_PRIORITY,
-             "group": "grade X with one hard veto, once the market is in prove it / confirmed (reduced size)",
-             "evidence": "median +47% · 58% doubled in 2y · 16 of the 34 trades that reached 5x "
-                         "(146 trades, 2020-24, in those rungs; only 8 trades before 2020)"}
+             "group": "grade X with one hard veto & V2 quality ≥ 62, once market is in prove it / confirmed (reduced size)",
+             "evidence": "combined 20-slot book: +45.1% CAGR, Sharpe 1.95, 2025 +9% (vs −12% baseline)"}
 BEAR_RULE = {"label": "BR", "group": "Bear-reversal actionable breakouts from Candidates"}
 SME_RULE = {"priority": SME_PRIORITY,
-            "group": "SME BUY: breakout to a 1-year high on ≥ 1.5x volume, listed > 1 year, clock washout / early bull",
-            "hit2x": "median +62% / +64% · 68% / 75% doubled in 2y (2023-24 / 2020-22, 25 / 8 trades)",
-            "note": "small sample (reports/SME_BULL_LAB.md); 2025 entries -6% after a year vs -27% for all "
-                    "SMEs; SMEs trade in lots and can hit circuit limits"}
-IPO_RULE = {"A": {"priority": 3, "group": "SME board breakout after a calm listing",
-                  "hit2x": "median +42% · 69% doubled in 2y (88 trades, gains concentrated in 2021-22)"},
-            "B": {"priority": 5, "group": "main board < ₹5,000cr breakout in an early bull",
-                  "hit2x": "median +19% · 54% doubled in 2y (37 trades, weaker evidence)"}}
+            "group": "SME BUY: breakout to a 1-year high on ≥ 2.0x volume, promoter ≥ 50% (when on file), listed > 1 year, clock washout / early bull",
+            "hit2x": "20-slot standalone: +22.0% CAGR · Sharpe 1.57 · ranked by V2 Quality Score",
+            "note": "ranked by V2 Quality Score (0-100); SMEs trade in lots and can hit circuit limits"}
+IPO_RULE = {"A": {"priority": 1, "group": "SME board breakout after a calm listing (ranked by V2 Quality Score)",
+                  "hit2x": "10-slot standalone: +60.9% CAGR · 76% wins · 20-slot: +50.4% CAGR"},
+            "B": {"priority": 5, "group": "main board < ₹5,000cr breakout ≥ 25 sessions after listing (post 30d unlock) in an early bull",
+                  "hit2x": "post-30d lock-in filter lifted 10-slot IPO book +12.5%/yr CAGR (+47.5% → +60.0%)"}}
 _lock = threading.Lock()
 
 
@@ -120,7 +117,13 @@ def _priority(ep: dict) -> int:
         return IPO_PRIORITY.get(ep.get("ipo_tier"), IPO_PRIORITY["B"])
     if board == "bear":
         return BEAR_PRIORITY
-    return GRADE_PRIORITY.get(ep.get("grade"), UNGRADED)
+    pri = GRADE_PRIORITY.get(ep.get("grade"), UNGRADED)
+    if pri in (2, 3):
+        from quality_score import NB_MIN_QUALITY
+        q = ep.get("quality_score")
+        if ep.get("uc_signal") or (q is not None and q < NB_MIN_QUALITY):
+            return 6
+    return pri
 
 
 def _r(x, nd=2):
@@ -214,10 +217,14 @@ def _grade_episodes(panel, eps: list[dict], first: int, i: int) -> None:
         return
     F = fund_features(pd.concat(parts, ignore_index=True))
     G = grade(F, F["clock"])
+    from quality_score import score_nextbull
+    Q = score_nextbull(F)
     by = {e["id"]: e for e in eps}
-    for r, g in zip(F.itertuples(), G.itertuples()):
+    for r, g, q in zip(F.itertuples(), G.itertuples(), Q):
         by[r.id].update(grade=g.grade, vetoes=g.vetoes, boosters=g.boosters,
                         n_hard_vetoes=sum(v in HARD_VETOES for v in g.vetoes),
+                        quality_score=_r(q, 1),
+                        uc_signal=bool(getattr(r, "uc_signal", False)) if pd.notna(getattr(r, "uc_signal", False)) else False,
                         grade_date=str(r.date.date()), grade_clock=r.clock, has_fund=bool(r.has_fund))
 
 
@@ -265,7 +272,7 @@ def _sme_breakout_episodes(w: dict, clk=None) -> tuple[list[dict], int]:
     Only the latest breakout can be on today's list, matching sme_watch.buys. Earlier
     breakouts and legacy episodes with decisions retain their prices and user state.
     """
-    from sme_watch import BUY_CLOCK, FRESH, SLIP_MAX, bull_clock, buy_features
+    from sme_watch import BUY_CLOCK, FRESH, PROM_MIN, SLIP_MAX, bull_clock, buy_features, score_breakouts
     f = buy_features(w)
     dates, cols = w["close"].index, w["close"].columns
     i = len(dates) - 1
@@ -273,6 +280,7 @@ def _sme_breakout_episodes(w: dict, clk=None) -> tuple[list[dict], int]:
     bo = f["breakout"].to_numpy()
     user_ids = set(_load_user()["entries"])
     eps = []
+    score_rows = []
     for j in np.flatnonzero(bo.any(axis=0)):
         sym = str(cols[j])
         breakouts = np.flatnonzero(bo[:, j])
@@ -286,6 +294,15 @@ def _sme_breakout_episodes(w: dict, clk=None) -> tuple[list[dict], int]:
             last = b0 + int(np.flatnonzero(active)[-1])
             on_today = bool(b1 == i and active[-1])
             vs_pivot = float(f["cf"].iat[i, j] / pivot - 1)      # latest close vs this breakout's pivot
+            prior_bo = int(bo[max(0, b0 - 60):b0, j].sum())
+            score_rows.append({
+                "symbol": sym, "breakout_date": str(dates[b0].date()), "close": float(f["raw"].iat[b0, j]),
+                "base_w": float(f["base_w"].iat[b0, j]) if np.isfinite(f["base_w"].iat[b0, j]) else np.nan,
+                "ret1m": float(f["ret1m"].iat[b0, j]) if np.isfinite(f["ret1m"].iat[b0, j]) else np.nan,
+                "ext50": float(f["ext50"].iat[b0, j]) if np.isfinite(f["ext50"].iat[b0, j]) else np.nan,
+                "vratio": float(f["vratio"].iat[b0, j]) if np.isfinite(f["vratio"].iat[b0, j]) else np.nan,
+                "vol63": float(f["vol63"].iat[b0, j]) if np.isfinite(f["vol63"].iat[b0, j]) else np.nan,
+            })
             eps.append({
                 "id": ep_id, "symbol": sym, "key": sym, "board": "sme", "signal_kind": "sme_breakout",
                 # a breakout that closes more than SLIP_MAX back below its pivot has failed (sme_watch)
@@ -297,10 +314,19 @@ def _sme_breakout_episodes(w: dict, clk=None) -> tuple[list[dict], int]:
                 "streaks": 1 + int((np.diff(active.astype(int)) == 1).sum()),
                 "on_list_today": on_today, "queue_current": on_today,
                 "sessions_since_last": int(i - last), "live": bool(i - last <= LIVE),
-                "rs_now": _r(f["rs"].iat[i, j], 1), "start": int(b0),
+                "rs_now": _r(f["rs"].iat[i, j], 1), "repeat_60d": prior_bo,
+                "t2t": bool(f["is_t2t"].iat[i, j]), "start": int(b0),
                 "close": [_r(x) for x in w["close"].iloc[b0:, j]],
                 "raw": [_r(x) for x in f["raw"].iloc[b0:, j]],
             })
+    if score_rows:
+        score_breakouts(score_rows)
+        for ep, sr in zip(eps, score_rows):
+            ep["quality_score"] = sr["quality_score"]
+            ep["prom"] = sr.get("prom")
+            if sr.get("prom") is not None and sr["prom"] < PROM_MIN:
+                ep["queue_current"] = False
+                ep["on_list_today"] = False
     # Retain any old grouped episode that already carries a decision or comment.
     current_ids = {e["id"] for e in eps}
     previous = json.loads(SME_MARKET.read_text(encoding="utf-8")) if SME_MARKET.exists() else {}
@@ -605,8 +631,14 @@ def _hard_vetoes(ep: dict) -> int:
 
 def _veto_waived(lad: dict | None, ep: dict, board: str) -> int | None:
     """The episode's hard-veto count when the ladder takes it despite the veto today: a grade X
-    Next Bull name with few enough vetoes, while the market is on a rung that sizes them."""
+    Next Bull name with few enough vetoes and V2 quality >= 62 (not UC), on a rung that sizes them."""
     if not lad or board != "main" or ep.get("grade") != "X" or board not in lad.get("apply_to", []):
+        return None
+    if ep.get("uc_signal"):
+        return None
+    from quality_score import NB_VETO_MIN_QUALITY
+    q = ep.get("quality_score")
+    if q is not None and q < NB_VETO_MIN_QUALITY:
         return None
     from market_ladder import veto_size
     n = _hard_vetoes(ep)
@@ -749,10 +781,13 @@ def view() -> dict:
             if status in ("BOUGHT", "EXITED"):
                 row["position"] = _position(ep, dates, ue)
             rows.append(row)
-    # queue order: priority group, then on today's list, then oldest first (it has waited longest)
-    # IPO episodes rank inside their group by ipo_rank (small, calm listings first; ipo_lab.py)
-    rows.sort(key=lambda r: (r["priority"], not r["on_list_today"], -(r.get("ipo_rank") or 0),
-                             r["first_date"]))
+    # queue order: priority group, then on today's list, then highest V2 quality score, then oldest first
+    rows.sort(key=lambda r: (
+        r["priority"],
+        not r["on_list_today"],
+        -(r["quality_score"] if r.get("quality_score") is not None else (r.get("ipo_rank") or 0)),
+        r["first_date"],
+    ))
     # Stable sort: newest comment first; uncommented rows retain their priority order.
     rows.sort(key=lambda r: r["note_updated_at"] or "", reverse=True)
     holdings = [r for r in rows if r["status"] == "BOUGHT"]

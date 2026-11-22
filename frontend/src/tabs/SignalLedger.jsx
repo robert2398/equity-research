@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { fetchLedger, saveLedgerSettings, fmtNum } from '../api.js';
 import { DossierModal } from './NextBullWatch.jsx';
 import {
-  CommentTime, DecideModal, LadderPill, LedgerGrade, OnList, STATUS_PILL, Stage, Tags, ladderLine, signed, sizeLabel,
+  DecideModal, LadderPill, LedgerGrade, OnList, STATUS_PILL, Stage, Tags, ladderLine, signed, sizeLabel,
 } from '../components/LedgerDecide.jsx';
 
 const VIEWS = [
@@ -156,12 +156,14 @@ export default function SignalLedger({ onOpen }) {
         {rows.length === 0 ? <div className="empty-ai">nothing here yet</div> : (
           <table>
             <thead><tr>
-              <th>#</th><th title="P1–P5 for Next Bull / SME / IPO; BR for actionable bear-reversal breakouts">Pri</th><th>Source</th><th>Symbol</th><th>First signal</th>
+              <th>#</th><th title="P1 IPO A · P2 NB A+ · P3 NB A · P4 SME · P5 NB 1-Veto X / IPO B · BR bear reversal">Pri</th>
+              <th title="V2 Quality Score (0-100); highest score ranks first inside each priority tier">Score</th>
+              <th>Source</th><th>Symbol</th><th>First signal</th>
               <th title="sessions on the list · separate streaks">On list</th><th>Today</th>
-              <th>Since signal</th><th>Mcap ₹cr</th><th>Status</th>
+              <th>Since signal</th><th>Status</th>
               <th title="position size from the market ladder: what to buy, top up or hold, as a share of a full position">Size</th>
               {showPos && <><th>Buy ₹</th><th>Return</th><th title="exit if a close falls to this">Stop ₹</th></>}
-              <th>Comment</th><th title="latest saved comment; newest first">Comment saved ↓</th><th />
+              <th />
             </tr></thead>
             <tbody>
               {rows.map((r, i) => {
@@ -170,13 +172,15 @@ export default function SignalLedger({ onOpen }) {
                   <tr key={r.id} onClick={() => setEdit(r)}>
                     <td className="mut">{r.queue_rank && view === 'queue' ? r.queue_rank : i + 1}</td>
                     <td style={{ whiteSpace: 'nowrap' }}><b>{r.priority_label || `P${r.priority}`}</b> <LedgerGrade r={r} /></td>
+                    <td>{(r.quality_score ?? r.ipo_rank) != null
+                      ? <b className={(r.quality_score ?? r.ipo_rank) >= 50 ? 'pos' : 'neg'}>{Math.round(r.quality_score ?? r.ipo_rank)}</b>
+                      : <span className="mut">–</span>}</td>
                     <td className="small">{r.source_label}</td>
                     <td>{r.symbol} <Tags r={r} /></td>
                     <td title={`${r.first_signal_age_sessions} trading sessions since the first signal`}>{r.first_date} · ₹{fmtNum(r.first_price, 1)}</td>
                     <td>{r.sessions_on}d · {r.streaks}x</td>
                     <td><OnList r={r} /></td>
                     <td className={r.ret_since_signal >= 0 ? 'pos' : 'neg'}>{signed(r.ret_since_signal)}</td>
-                    <td>{r.mcap_now != null ? fmtNum(r.mcap_now, 0) : '–'}</td>
                     <td><span className={`pill ${STATUS_PILL[r.shown_status] || 'grey'}`}>{r.shown_status.toLowerCase()}</span></td>
                     <td style={{ whiteSpace: 'nowrap' }}><Stage r={r} /></td>
                     {showPos && <>
@@ -185,8 +189,6 @@ export default function SignalLedger({ onOpen }) {
                       <td className={p.stop_hit ? 'neg' : ''}>{r.status === 'BOUGHT' ? fmtNum(p.stop_price, 1) : '–'}
                         {p.stop_hit && <span className="pill red" style={{ marginLeft: 4 }}>exit</span>}</td>
                     </>}
-                    <td className="small note-cell" title={r.note}>{r.note}</td>
-                    <td className="small">{r.note || r.comments?.length ? <CommentTime value={r.note_updated_at} /> : '–'}</td>
                     <td onClick={(e) => e.stopPropagation()}>
                       <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
                         <button type="button" className="btn xs primary" onClick={() => setEdit(r)}>Decide</button>

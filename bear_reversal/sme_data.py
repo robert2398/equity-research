@@ -94,6 +94,8 @@ def build(force: bool = False) -> Path:
     raw.pivot(index="date", columns="key", values="close").sort_index().to_parquet(CACHE / "close_raw.parquet")
     (p.assign(sme=p["series"].isin(SME_SERIES)).pivot(index="date", columns="symbol", values="sme")
       .sort_index().to_parquet(CACHE / "is_sme.parquet"))
+    (p.assign(t2t=p["series"].isin({"ST", "BE", "BZ"})).pivot(index="date", columns="symbol", values="t2t")
+      .sort_index().to_parquet(CACHE / "is_t2t.parquet"))
     p.pivot(index="date", columns="symbol", values="deliv_per").sort_index().to_parquet(CACHE / "deliv.parquet")
     n_adj = int((adj["factor"] != 1.0).sum())
     (CACHE / "summary.json").write_text(json.dumps({
@@ -106,11 +108,15 @@ def build(force: bool = False) -> Path:
 
 def load() -> dict:
     """Wide date x symbol frames: open/high/low/close (adjusted), turnover, volume, close_raw,
-    is_sme (bool, NaN when not trading), deliv; plus 'symbol' Series (column -> symbol)."""
-    build()
+    is_sme (bool, NaN when not trading), is_t2t (bool, ST/BE/BZ surveillance), deliv; plus
+    'symbol' Series (column -> symbol)."""
+    if not (CACHE / "is_t2t.parquet").exists():
+        build(force=True)
+    else:
+        build()
     out = {c: pd.read_parquet(CACHE / f"{c}.parquet") for c in FIELDS}
     idx, cols = out["close"].index, out["close"].columns
-    for c in ("close_raw", "is_sme", "deliv"):
+    for c in ("close_raw", "is_sme", "is_t2t", "deliv"):
         out[c] = pd.read_parquet(CACHE / f"{c}.parquet").reindex(index=idx, columns=cols)
     out["symbol"] = pd.Series(cols, index=cols)
     return out

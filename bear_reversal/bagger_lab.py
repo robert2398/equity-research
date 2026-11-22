@@ -67,6 +67,8 @@ class Panel:
                      else np.full(self.c.shape, np.nan, dtype="float32"))
         self.tv = w["turnover"].astype("float32").to_numpy()
         self.deliv = w["deliv"].astype("float32").to_numpy()
+        self.high = w["high"].astype("float32").to_numpy() if "high" in w else None
+        self.low = w["low"].astype("float32").to_numpy() if "low" in w else None
         self.ma20 = c.rolling(20, min_periods=15).mean().to_numpy()
         self.ma50 = c.rolling(50, min_periods=40).mean().to_numpy()
         self.ma200 = c.rolling(200, min_periods=160).mean().to_numpy()
@@ -149,6 +151,29 @@ class Panel:
             rng10 = (np.nanmax(c[i - 9:i + 1], 0) - np.nanmin(c[i - 9:i + 1], 0)) / px
             # stock jumped > 60% in a single session in the trait window: suspect data
             bad_back = np.nanmax(1 + self.r1[max(0, i - 251):i + 1], 0) > JUMP_MAX
+            # V2 quality features: 63-session volatility, smooth trend R^2, % positive days, MA extension, UC lock
+            r63 = self.r1[max(0, i - 62):i + 1]
+            vol63 = np.nanstd(r63, 0) * np.sqrt(252.0)
+            pos_days_63 = np.nanmean((r63 > 0).astype("float32"), 0)
+            seg63 = c[max(0, i - 62):i + 1]
+            if seg63.shape[0] >= 20:
+                log_s = np.log(np.where(seg63 > 0, seg63, np.nan))
+                x = np.arange(seg63.shape[0], dtype="float64")[:, None]
+                xm = x - x.mean()
+                ym = log_s - np.nanmean(log_s, 0, keepdims=True)
+                num = np.nansum(xm * ym, 0)
+                den = np.sqrt(np.sum(xm ** 2) * np.nansum(ym ** 2, 0))
+                r_corr = np.where(den > 0, num / den, np.nan)
+                valid63 = np.isfinite(log_s).all(0)
+                r2_63 = np.where(valid63, (r_corr ** 2) * np.where(r_corr >= 0, 1.0, -1.0), np.nan)
+            else:
+                r2_63 = np.full(c.shape[1], np.nan)
+            ext20 = px / self.ma20[i] - 1
+            ext50 = px / self.ma50[i] - 1
+            if self.high is not None and self.low is not None:
+                uc_signal = (self.high[i] == self.low[i]) & (self.r1[i] >= 0.045)
+            else:
+                uc_signal = np.zeros(c.shape[1], dtype=bool)
         df = pd.DataFrame({
             "symbol": self.symbol.to_numpy(), "close": px, "price": self.c_raw[i],
             "mcap_cr": self.mcap[i],
@@ -165,6 +190,8 @@ class Panel:
             "thrust_count_63d": self.thrust[i - 62:i + 1].sum(0),
             "turnover_accel": tv20 / tv_base, "deliv_20d": dl20, "deliv_ratio": dl20 / dl_base,
             "tight10": rng10, "bad_back": bad_back,
+            "vol63": vol63, "pos_days_63": pos_days_63, "r2_63": r2_63,
+            "ext20": ext20, "ext50": ext50, "uc_signal": uc_signal,
         }, index=self.close.columns)
         elig = ((df["turnover_cr"] >= MIN_TURNOVER / 1e7) & (df["n_hist"] >= 260)
                 & (df["price"] >= 5) & ~df["symbol"].map(_is_fund).astype(bool)
@@ -173,6 +200,7 @@ class Panel:
         # cross-sectional RS ratings (O'Neil style: percentile of 6m / 12m return)
         df["rs126"] = df["ret6m"].rank(pct=True) * 100
         df["rs252"] = df["ret12m"].rank(pct=True) * 100
+        df["tv_pct"] = df["turnover_cr"].rank(pct=True) * 100
         df["breadth200"] = float(self.breadth200.iloc[i])
         df["breadth200_chg3m"] = float(self.breadth200.iloc[i] - self.breadth200.iloc[i - 63])
         bmin = float(self.breadth200.iloc[max(0, i - 125):i + 1].min())

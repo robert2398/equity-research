@@ -87,20 +87,93 @@ def _upcoming() -> list[dict]:
             for r in d.itertuples()]
 
 
-def _row(r, g: pd.DataFrame, clock: str, ref: dict | None = None) -> dict:
+def _v2_ipo_score(r: dict, g: pd.DataFrame, t_eval: int, n500: pd.Series | None = None,
+                  fund_row: dict | None = None) -> float:
+    from quality_score import score_ipo
+    c = g["close"].to_numpy(float)
+    tv = g["turnover"].to_numpy(float)
+    ma20 = float(np.nanmean(c[max(0, t_eval - 19):t_eval + 1])) if len(c) else np.nan
+    ext20 = (c[t_eval] / ma20 - 1) if (np.isfinite(ma20) and ma20 > 0) else np.nan
+    med20_tv = float(np.nanmedian(tv[max(0, t_eval - 19):t_eval + 1])) if len(tv) else np.nan
+    rel_list = np.nan
+    if n500 is not None and len(n500) and len(c):
+        d0, dt = pd.Timestamp(g["date"].iloc[0]), pd.Timestamp(g["date"].iloc[t_eval])
+        b0, bt = n500.asof(d0), n500.asof(dt)
+        if pd.notna(b0) and pd.notna(bt) and b0 > 0 and c[0] > 0:
+            rel_list = (c[t_eval] / c[0]) / (bt / b0) - 1
+    f = fund_row or {}
+    row_df = pd.DataFrame([{
+        "board": r["board"], "mcap_list_cr": r.get("mcap_list_cr", np.nan),
+        "t": t_eval, "ext20": ext20, "rel_list": rel_list,
+        "med20_tv_cr": med20_tv / 1e7 if np.isfinite(med20_tv) else np.nan,
+        "de": f.get("de", np.nan), "roce": f.get("roce", np.nan), "opm": f.get("opm", np.nan),
+    }])
+    return float(score_ipo(row_df).iloc[0])
+
+
+def _fund_lookup(symbols: list[str], as_of: pd.Timestamp) -> dict[str, dict]:
+    """Offline Screener annual fundamentals known as of `as_of` (no network calls)."""
+    try:
+        from nextbull_lab import fund_features
+        X = pd.DataFrame({"symbol": sorted(set(symbols)), "close": 100.0, "date": pd.Timestamp(as_of)})
+        if X.empty:
+            return {}
+        F = fund_features(X)
+        return {r.symbol: {"de": getattr(r, "de", np.nan), "roce": getattr(r, "roce", np.nan),
+                           "opm": getattr(r, "opm", np.nan)} for r in F.itertuples()}
+    except Exception:
+        return {}
+
+
+def _n500_bench() -> pd.Series | None:
+    try:
+        from data_access import DataAccess
+        s = DataAccess().bench_close("broad")
+        s.index = pd.to_datetime(s.index)
+        return s.sort_index()
+    except Exception:
+        return None
+
+
+def _t2t_symbols() -> set[str]:
+    try:
+        from sme_data import load as load_sme
+        w = load_sme()
+        t2t = w.get("is_t2t")
+        if t2t is None or t2t.empty:
+            return set()
+        last = t2t.iloc[-1]
+        return set(last[last == True].index.astype(str))          # noqa: E712
+    except Exception:
+        return set()
+
+
+def _row(r, g: pd.DataFrame, clock: str, ref: dict | None = None,
+         n500: pd.Series | None = None, fund_map: dict | None = None,
+         t2t_syms: set[str] | None = None) -> dict:
     from ipo_data import size_bucket
-    from ipo_lab import LG_MAX, MIN_BASE, VOL, WINDOW, breakout, rank_score
+    from ipo_lab import LG_MAX, VOL, WINDOW, breakout, min_base_for
     c, h, tv = (g[k].to_numpy(float) for k in ("close", "high", "turnover"))
     raw = g["close_raw"].to_numpy(float)
     n = len(c) - 1                                   # sessions since listing
+    mb = min_base_for(r["board"])
     f_now = raw[-1] / c[-1] if c[-1] else 1.0         # adjusted -> today's quote basis
     hi = float(np.nanmax(h))
     med20 = float(np.nanmedian(tv[-20:])) if len(tv) else np.nan
-    t, depth = breakout(c, h, tv)
+    t, depth = breakout(c, h, tv, min_base=mb)
     big = r["board"] == "MAIN" and not (r["mcap_list_cr"] < SMALL_MAIN)
     calm = r["listing_gain"] < LG_MAX
     tier = "A" if r["board"] == "SME" else ("B" if not big else None)
     clock_ok = clock in (CLOCK_A if tier == "A" else CLOCK_B)
+    t_eval = t if t is not None else n
+    qscore = (_v2_ipo_score(r, g, t_eval, n500, (fund_map or {}).get(r["symbol_now"]))
+              if tier and calm else None)
+    is_t2t = bool(t2t_syms and r["symbol_now"] in t2t_syms)
+    warnings = []
+    if is_t2t:
+        warnings.append("T2T (-ST surveillance)")
+    if t is not None and t < 25:
+        warnings.append("pre-30d anchor unlock")
     row = {
         "symbol": r["symbol_now"], "company": r["company"], "board": r["board"],
         "size": size_bucket(r["board"], r["mcap_list_cr"]),
@@ -115,8 +188,9 @@ def _row(r, g: pd.DataFrame, clock: str, ref: dict | None = None) -> dict:
         "base_depth": round(float(1 - np.nanmin(c) / hi), 4) if n else None,
         "turnover_cr": round(med20 / 1e7, 2) if np.isfinite(med20) else None,
         "tier": tier, "calm_listing": bool(calm), "clock_ok": bool(clock_ok), "big": bool(big),
-        # 0-100: smaller listing market cap and calmer listing than past rule breakouts
-        "rank": rank_score(ref, tier, r["mcap_list_cr"], r["listing_gain"]) if tier and calm else None,
+        "t2t": is_t2t, "warnings": warnings,
+        # 0-100 V2 IPO Quality Score: small listing mcap + lock-in maturity + unextended base + balance sheet
+        "rank": qscore, "quality_score": qscore,
     }
     if t is not None:
         row.update(signal_date=str(g["date"].iloc[t].date()), signal_age=int(n - t),
@@ -135,7 +209,7 @@ def _row(r, g: pd.DataFrame, clock: str, ref: dict | None = None) -> dict:
         pivot = hi * f_now
         row.update(pivot=round(pivot, 2), to_pivot=round(float(hi / c[-1] - 1), 4),
                    needs_turnover_cr=round(VOL * med20 / 1e7, 2) if np.isfinite(med20) else None)
-        row["status"] = "TOO NEW" if n < MIN_BASE else "BASING"
+        row["status"] = "TOO NEW" if n < mb else "BASING"
     why = []
     if not calm:
         why.append(f"listing gain {row['listing_gain']:+.0%} ≥ {LG_MAX:.0%} (hot listings tested weaker)")
@@ -153,11 +227,12 @@ def _tier(board: str, mcap) -> str | None:
 
 
 def ledger_episodes(ipo: dict, clk: pd.Series, clock_now: str,
-                    ref: dict | None = None) -> tuple[list[str], list[dict]]:
+                    ref: dict | None = None, n500: pd.Series | None = None,
+                    fund_map: dict | None = None) -> tuple[list[str], list[dict]]:
     """Signal-ledger episodes: one per IPO breakout that passed the rule on its signal date
     (tier, listing gain, bull clock that day), within the ledger's backfill or still held.
     Closes sit on the union of trading dates, carried over days a thin SME did not trade."""
-    from ipo_lab import LG_MAX, breakout, rank_score
+    from ipo_lab import LG_MAX, breakout, min_base_for
     from signal_ledger import BACKFILL, IPO_PREFIX, LIVE, _r, held_ids
     t, px = ipo["table"].set_index("id"), ipo["prices"]
     dates = pd.DatetimeIndex(sorted(px["date"].unique()))
@@ -171,7 +246,7 @@ def ledger_episodes(ipo: dict, clk: pd.Series, clock_now: str,
             continue
         g = g.sort_values("date")
         c, h, tv = (g[k].to_numpy(float) for k in ("close", "high", "turnover"))
-        tb, _ = breakout(c, h, tv)
+        tb, _ = breakout(c, h, tv, min_base=min_base_for(r["board"]))
         if tb is None:
             continue
         sig = g["date"].iloc[tb]
@@ -193,10 +268,12 @@ def ledger_episodes(ipo: dict, clk: pd.Series, clock_now: str,
         traded_recently = g["date"].iloc[-1] >= dates[-1] - pd.Timedelta(days=10)
         c0 = float(g["close"].iloc[0])
         m = r["mcap_list_cr"]
+        qsc = _v2_ipo_score(r.to_dict(), g.reset_index(drop=True), tb, n500,
+                            (fund_map or {}).get(r["symbol_now"]))
         eps.append({
             "id": ep_id, "symbol": r["symbol_now"], "key": ep_id.split(":")[0], "board": "ipo",
             "ipo_tier": tier, "ipo_board": r["board"],
-            "ipo_rank": rank_score(ref, tier, r["mcap_list_cr"], r["listing_gain"]), "listing_date": str(r["listing_date"].date()),
+            "ipo_rank": qsc, "quality_score": qsc, "listing_date": str(r["listing_date"].date()),
             "listing_gain": _r(float(r["listing_gain"]), 4), "issue_price": float(r["issue_price"]),
             "first_date": str(g["date"].iloc[tb].date()), "first_price": _r(float(g["close_raw"].iloc[tb])),
             "first_mcap": _r(m * g["close"].iloc[tb] / c0, 0) if pd.notna(m) else None,
@@ -213,10 +290,9 @@ def ledger_episodes(ipo: dict, clk: pd.Series, clock_now: str,
 
 
 ORDER = {"BUY": 0, "BREAKOUT": 1, "BASING": 2, "TOO NEW": 3, "TRIGGERED": 4, "PAST WINDOW": 5}
-RANK_NOTE = ("Rank 0-100: how small the listing market cap and how calm the listing gain are vs "
-             "past rule breakouts of the same rule (IPO_LAB.md). The better half did better "
-             "overall (SME: doubled within 2y 76% vs 60%, 5x 37% vs 10%), mostly from signals "
-             "up to 2022; since 2023 the gap is small (59% vs 58%, 5x 18% vs 12%).")
+RANK_NOTE = ("Rank 0-100 (V2 Quality Score): small listing market cap + post-lock-in base maturity "
+             "(Rule B waits ≥ 25 sessions past 30-day anchor unlock) + unextended base + uncrowded "
+             "turnover + balance sheet (D/E, ROCE, OPM). Rule A (SME) stays strictly prioritized above B.")
 
 
 def sort_key(x: dict) -> tuple:
@@ -239,18 +315,21 @@ def run(max_age: int = 300) -> dict:
     last = px["date"].max()
     lp = HERE / "ui_data" / "ipo_lab.json"
     L = json.loads(lp.read_text(encoding="utf-8")) if lp.exists() else {}
-    ref = L.get("rank_ref")                           # ranking reference from ipo_lab.py
+    ref = L.get("rank_ref")                           # kept for compatibility
+    n500 = _n500_bench()
+    fund_map = _fund_lookup(t["symbol_now"].astype(str).tolist(), last)
+    t2t_syms = _t2t_symbols()
     rows = []
     for r in t.itertuples(index=False):
         r = r._asdict()
         g = px[px["id"] == r["id"]].sort_values("date")
         if g.empty or len(g) > max_age + 1 or g["date"].iloc[-1] < last - pd.Timedelta(days=10):
             continue
-        rows.append(_row(r, g.reset_index(drop=True), clk["phase"], ref))
+        rows.append(_row(r, g.reset_index(drop=True), clk["phase"], ref, n500, fund_map, t2t_syms))
     try:                                              # IPO buy signals in the signal ledger
         from ipo_lab import clock
         from signal_ledger import write_ipo_market
-        ldates, eps = ledger_episodes(ipo, clock(), clk["phase"], ref)
+        ldates, eps = ledger_episodes(ipo, clock(), clk["phase"], ref, n500, fund_map)
         write_ipo_market(str(last.date()), ldates, eps)
         ledger_n = len(eps)
     except Exception as e:

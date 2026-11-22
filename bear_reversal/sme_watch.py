@@ -44,7 +44,8 @@ BUY_TRADED = 0.80           # traded on >= 80% of the last 126 sessions
 BUY_MIN_HISTORY = 120
 SEASONED = 252              # listed over a year (or traded before the panel starts in 2020)
 HIGH_LOOKBACK = 252         # pivot = highest close of the prior year (>= 60 sessions of it)
-BREAKOUT_VOL = 1.5          # volume vs its 50-day median
+BREAKOUT_VOL = 2.0          # volume vs its 50-day median (V2 audit: 2.0x + prom>=50% lifted 20s CAGR)
+PROM_MIN = 50.0             # minimum promoter holding when fundamentals are on file
 BUY_CLOCK = ("WASHOUT", "EARLY BULL")
 FRESH = 10                  # a breakout stays a buy this many sessions
 NEAR_PIVOT = 0.90           # "basing": seasoned, eligible, within 10% below the pivot
@@ -107,8 +108,21 @@ def buy_features(w: dict) -> dict[str, pd.DataFrame]:
     vratio = vol / vol.rolling(50, min_periods=20).median()
     breakout = elig & seasoned & (cf > pivot) & (vratio >= BREAKOUT_VOL)
     rs = (cf / cf.shift(126) - 1).where(elig).rank(axis=1, pct=True) * 100
+    ma50 = cf.rolling(50, min_periods=30).mean()
+    hi120 = cf.shift(1).rolling(120, min_periods=60).max()
+    lo120 = cf.shift(1).rolling(120, min_periods=60).min()
+    base_w = hi120 / lo120 - 1
+    ret1m = cf / cf.shift(21) - 1
+    ext50 = cf / ma50 - 1
+    vol63 = cf.pct_change(fill_method=None).rolling(63, min_periods=30).std() * np.sqrt(252.0)
+    is_t2t = w.get("is_t2t")
+    if is_t2t is None:
+        is_t2t = pd.DataFrame(False, index=c.index, columns=c.columns)
+    else:
+        is_t2t = is_t2t.reindex(index=c.index, columns=c.columns).fillna(False).astype(bool)
     return {"breakout": breakout, "pivot": pivot, "vratio": vratio, "tv60": tv60, "rs": rs,
-            "seasoned": seasoned, "elig": elig, "cf": cf, "raw": raw}
+            "seasoned": seasoned, "elig": elig, "cf": cf, "raw": raw,
+            "base_w": base_w, "ret1m": ret1m, "ext50": ext50, "vol63": vol63, "is_t2t": is_t2t}
 
 
 def buy_frame(w: dict, clk: pd.Series | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -137,11 +151,36 @@ def _num(x, nd=2):
     return round(float(x), nd) if x is not None and np.isfinite(x) else None
 
 
+def score_breakouts(rows: list[dict]) -> list[dict]:
+    """Attach offline Screener annual fundamentals and V2 SME Quality Score (0-100) to breakout rows."""
+    if not rows:
+        return rows
+    from nextbull_lab import fund_features
+    from quality_score import score_sme
+    df = pd.DataFrame(rows)
+    df["date"] = pd.to_datetime(df["breakout_date"])
+    try:
+        F = fund_features(df[["symbol", "close", "date"]].copy())
+        for col in ("has_fund", "np", "de", "prom"):
+            if col in F.columns:
+                df[col] = F[col].to_numpy()
+    except Exception:
+        pass
+    scores = score_sme(df)
+    for idx, r in enumerate(rows):
+        sc = float(scores.iat[idx])
+        r["score"] = sc
+        r["quality_score"] = sc
+        prom = df["prom"].iat[idx] if "prom" in df.columns else np.nan
+        r["prom"] = _num(prom, 1) if pd.notna(prom) else None
+    return rows
+
+
 def buys(w: dict, i: int, clock_now: str, clk: pd.Series, max_names: int = 15,
          ladder: dict | None = None) -> dict:
-    """Breakouts of the last FRESH sessions (BUY when the clock qualifies) and seasoned names
-    basing within 10% below their pivot, as of session i. With `ladder` (market_ladder summary)
-    each BUY also carries the position size for today's rung: stage, size, ladder_state."""
+    """Breakouts of the last FRESH sessions (BUY when the clock qualifies and promoter >= 50%
+    if on file) and seasoned names basing within 10% below their pivot, as of session i. Ranked
+    by V2 SME Quality Score (0-100)."""
     from market_ladder import slim, stage_for
     size = stage_for("sme", ladder)
     f = buy_features(w)
@@ -149,30 +188,57 @@ def buys(w: dict, i: int, clock_now: str, clk: pd.Series, max_names: int = 15,
     good = clk.reindex(dates).ffill().isin(BUY_CLOCK)
     lo = max(0, i - FRESH)
     bo = f["breakout"].iloc[lo:i + 1]
+    bo_full = f["breakout"]
     cf, raw, piv = f["cf"], f["raw"], f["pivot"]
     rows = []
     for sym in bo.columns[bo.any().to_numpy()]:
         k = lo + int(np.flatnonzero(bo[sym].to_numpy())[-1])         # latest breakout
         fac = raw[sym].iat[k] / cf[sym].iat[k]
-        ok = bool(good.iat[k]) and clock_now in BUY_CLOCK
+        ok_clock = bool(good.iat[k]) and clock_now in BUY_CLOCK
         vs = cf[sym].iat[i] / piv[sym].iat[k] - 1
         failed = bool(vs < -SLIP_MAX)
-        why = (f"closed {-vs:.0%} back below the pivot — beyond {SLIP_MAX:.0%} the rule is untested "
-               f"(never seen 2020-24; the 3 cases in 2025 lost ~73% in a year)" if failed
-               else None if ok else f"bull clock {clock_now} — the rule is tested only in "
-                                    f"{' / '.join(x.lower() for x in BUY_CLOCK)}")
-        rows.append({"symbol": sym, "status": "FAILED" if failed else "BUY" if ok else "BREAKOUT",
+        prior_bo = int(bo_full[sym].iloc[max(0, k - 60):k].sum())
+        bw = float(f["base_w"][sym].iat[k]) if np.isfinite(f["base_w"][sym].iat[k]) else np.nan
+        r1m = float(f["ret1m"][sym].iat[k]) if np.isfinite(f["ret1m"][sym].iat[k]) else np.nan
+        e50 = float(f["ext50"][sym].iat[k]) if np.isfinite(f["ext50"][sym].iat[k]) else np.nan
+        v63 = float(f["vol63"][sym].iat[k]) if np.isfinite(f["vol63"][sym].iat[k]) else np.nan
+        tv_cr = _num(f["tv60"][sym].iat[i] / 1e7)
+        t2t = bool(f["is_t2t"][sym].iat[i])
+        warnings = []
+        if prior_bo > 0:
+            warnings.append(f"repeat {prior_bo}x (60d)")
+        if tv_cr is not None and tv_cr < 0.25:
+            warnings.append("thin < ₹25L")
+        if t2t:
+            warnings.append("T2T (-ST)")
+        if (np.isfinite(r1m) and r1m >= 0.25) or (np.isfinite(e50) and e50 >= 0.25):
+            warnings.append("extended >25%")
+        rows.append({"symbol": sym, "_ok_clock": ok_clock, "_failed": failed, "_vs": vs,
                      "breakout_date": str(dates[k].date()), "sessions_ago": int(i - k),
                      "pivot": _num(piv[sym].iat[k] * fac), "close": _num(raw[sym].iat[i]),
-                     "vs_pivot": _num(cf[sym].iat[i] / piv[sym].iat[k] - 1, 4),
+                     "vs_pivot": _num(vs, 4),
                      "vratio": _num(f["vratio"][sym].iat[k], 1),
-                     "turnover_cr": _num(f["tv60"][sym].iat[i] / 1e7),
+                     "turnover_cr": tv_cr,
                      "rs_sme": _num(f["rs"][sym].iat[i], 1),
-                     "why_not": why})
-        if size and rows[-1]["status"] == "BUY":
-            rows[-1].update(size)
+                     "base_w": _num(bw, 3), "ret1m": _num(r1m, 3), "ext50": _num(e50, 3), "vol63": _num(v63, 3),
+                     "repeat_60d": prior_bo, "t2t": t2t, "warnings": warnings})
+    score_breakouts(rows)
+    for r in rows:
+        ok_clock, failed, vs = r.pop("_ok_clock"), r.pop("_failed"), r.pop("_vs")
+        prom = r.get("prom")
+        low_prom = prom is not None and prom < PROM_MIN
+        ok = ok_clock and not low_prom
+        why = (f"closed {-vs:.0%} back below the pivot — beyond {SLIP_MAX:.0%} the rule is untested "
+               f"(never seen 2020-24; the 3 cases in 2025 lost ~73% in a year)" if failed
+               else (f"promoter holding {prom:.0f}% < {PROM_MIN:.0f}% (V2 quality filter)" if low_prom and ok_clock
+                     else None if ok else f"bull clock {clock_now} — the rule is tested only in "
+                                          f"{' / '.join(x.lower() for x in BUY_CLOCK)}"))
+        r["status"] = "FAILED" if failed else "BUY" if ok else "BREAKOUT"
+        r["why_not"] = why
+        if size and r["status"] == "BUY":
+            r.update(size)
     order = {"BUY": 0, "BREAKOUT": 1, "FAILED": 2}
-    rows.sort(key=lambda r: (order[r["status"]], r["sessions_ago"], -(r["rs_sme"] or 0)))
+    rows.sort(key=lambda r: (order[r["status"]], -(r.get("score") or 0), r["sessions_ago"]))
     seen = {r["symbol"] for r in rows}
     p_i, c_i = piv.iloc[i], cf.iloc[i]
     near = f["elig"].iloc[i] & f["seasoned"].iloc[i] & (c_i >= NEAR_PIVOT * p_i) & (c_i <= p_i)
@@ -190,9 +256,9 @@ def buys(w: dict, i: int, clock_now: str, clk: pd.Series, max_names: int = 15,
             "ladder": slim(ladder),
             "signals": rows[:max_names], "basing": basing[:max_names],
             "rule": f"SME board · listed > 1 year · close above the prior 1-year closing high on >= "
-                    f"{BREAKOUT_VOL}x volume · bull clock {' / '.join(BUY_CLOCK).lower()} · liquidity >= "
-                    f"Rs {BUY_FLOOR / 1e5:.0f} lakh/day · buy within {FRESH} sessions while no more than "
-                    f"{SLIP_MAX:.0%} below the pivot",
+                    f"{BREAKOUT_VOL}x volume · promoter >= {PROM_MIN:.0f}% (when on file) · bull clock "
+                    f"{' / '.join(BUY_CLOCK).lower()} · liquidity >= Rs {BUY_FLOOR / 1e5:.0f} lakh/day · "
+                    f"ranked by V2 Quality Score (0-100)",
             "note": _buy_note()}
 
 

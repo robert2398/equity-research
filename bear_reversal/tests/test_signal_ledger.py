@@ -231,9 +231,9 @@ def test_episodes_split_on_quiet_gap():
 def test_priority_order():
     main = [sl._priority({"board": "main", "grade": g}) for g in ("A+", "A", "B", "X", None)]
     ipo = [sl._priority({"board": "ipo", "ipo_tier": t}) for t in ("A", "B")]
-    assert main == [1, 2, 6, 7, sl.UNGRADED] and ipo == [3, 5]
+    assert main == [2, 3, 6, 7, sl.UNGRADED] and ipo == [1, 5]
     assert sl._priority({"board": "sme"}) == sl.SME_PRIORITY == 4
-    assert sl._priority({"grade": "A+"}) == 1                    # board defaults to main
+    assert sl._priority({"grade": "A+"}) == 2                    # board defaults to main
 
 
 def test_grade_episodes_first_signal_or_today(monkeypatch):
@@ -300,7 +300,7 @@ def test_view_merges_user_decisions(tmp_path, monkeypatch):
     sl.MARKET.write_text(json.dumps({"as_of": "2026-01-03", "dates": ["2026-01-01", "2026-01-02",
                                      "2026-01-03"], "rules": {}, "episodes": [ep, old]}))
     v = sl.view()
-    assert v["counts"]["queue"] == 1 and v["rows"][0]["priority"] == 1
+    assert v["counts"]["queue"] == 1 and v["rows"][0]["priority"] == 2
     assert {r["id"]: r["shown_status"] for r in v["rows"]}["OLD:2025-01-01"] == "EXPIRED"
     v = sl.set_entry("ABC:2026-01-01", {"status": "BOUGHT"})   # defaults to last close/date
     row = next(r for r in v["rows"] if r["symbol"] == "ABC")
@@ -371,7 +371,7 @@ def test_view_merges_ipo_market(tmp_path, monkeypatch):
     sl.write_ipo_market("2026-01-07", ["2026-01-05", "2026-01-06", "2026-01-07"], [ep])
     v = sl.view()
     row = v["rows"][0]
-    assert row["board"] == "ipo" and row["priority"] == 3 and v["counts"]["ipo"] == 1
+    assert row["board"] == "ipo" and row["priority"] == 1 and v["counts"]["ipo"] == 1
     assert row["last_price"] == 55 and v["ipo_as_of"] == "2026-01-07" and "ipo" in v["rules"]
     # buying on the thinly traded gap day uses the carried-forward close
     v = sl.set_entry("IPO.NEWCO:2026-01-05", {"status": "BOUGHT", "buy_date": "2026-01-06",
