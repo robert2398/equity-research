@@ -9,6 +9,7 @@ Serves:
   /api/stock/<SYMBOL>[?tf=W&asof=] -> candles (daily or weekly, since 2014, any NSE stock) +
                              MAs + RS vs benchmarks (full-market panel; Kite store fallback; from the
                              shared parquet store, read-only)
+  /api/fundamentals/<SYMBOL> -> the chart's Fundamentals tab: checks, quarters, owners (fundamentals.py)
   /api/sector/<NAME>     -> sector index close series
   /api/sector-stocks/<NAME> -> the sector's stocks with returns, excess, in-sector RS rank,
                              stage and setup (latest scanner snapshot)
@@ -530,6 +531,15 @@ class Handler(BaseHTTPRequestHandler):
             asof = qs.get("asof", [None])[0]
             payload = stock_payload(m.group(1), asof=asof, tf=qs.get("tf", ["D"])[0])
             self._json(payload if payload else {"error": "unknown symbol"}, 200 if payload else 404)
+            return
+        m = re.match(r"^/api/fundamentals/([A-Za-z0-9&\-_.+]{1,30})$", path)
+        if m:                                         # saved Screener page only, no network
+            from fundamentals import view
+            sym = m.group(1).upper()
+            df = _panel_candles(sym)
+            close = None if df is None or not len(df) else pd.Series(df["close"].to_numpy(), pd.to_datetime(df["date"]))
+            payload = view(sym, close)
+            self._json(payload or {"error": "not on file"})       # an ordinary answer, not a fault
             return
         m = re.match(r"^/api/sector-stocks/(.+)$", path)
         if m:

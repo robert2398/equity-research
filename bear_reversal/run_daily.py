@@ -8,6 +8,11 @@ Options:
     --as-of YYYY-MM-DD   evaluate an earlier completed session (testing/replay)
     --no-chart           skip SVG chart generation
     --dry-run            compute + print, do not write state
+    --no-fundamentals    do not fetch company pages from screener.in
+
+Company fundamentals: the stocks on a scan list, and the ones you hold or are researching, get their
+screener.in page fetched when they are new or a newer quarter should be out (screener_fund.due). The first
+run after a results season takes 10-15 minutes, an ordinary day a minute or less.
 
 Reads the shared data/ store in place (never writes there); writes only
 bear_reversal/reports/YYYY-MM-DD_bear_reversal.md (+ charts) and
@@ -32,6 +37,7 @@ def main() -> int:
     ap.add_argument("--as-of", type=str, default=None)
     ap.add_argument("--no-chart", action="store_true")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--no-fundamentals", action="store_true")
     args = ap.parse_args()
 
     from data_access import DataAccess
@@ -83,7 +89,9 @@ def main() -> int:
     br = breadth_series(stocks, as_of=as_of)
     market = compute_market_state(n500, midcap, br, cfg)
 
-    scan = run_scan(dao, market, sme_as_of=args.as_of)
+    from screener_fund import refresh
+    pages = None if args.no_fundamentals or args.as_of else refresh       # an old date needs no new pages
+    scan = run_scan(dao, market, sme_as_of=args.as_of, fundamentals=pages)
 
     tracker = Tracker()
     transitions, new_today = [], []
@@ -165,10 +173,22 @@ def main() -> int:
     try:                                              # IPO scanner (uses today's bull clock)
         from ipo_watch import run as _ipo
         ipo = _ipo()
+        if pages is not None:                         # its score reads the pages of IPOs with a signal
+            from fundamentals import ipo_names
+            if pages(ipo_names(ipo), label="ipo fundamentals"):
+                ipo = _ipo()
         print(f"ipo watch: clock {ipo['clock']['phase']} · " +
               " · ".join(f"{k} {v}" for k, v in ipo["counts"].items() if v))
     except Exception as e:
         print(f"ipo watch skipped: {type(e).__name__}: {e}")
+    if pages is not None:                             # the rest: bear reversal, live signals, your stocks
+        try:
+            from fundamentals import run as _fund
+            f = _fund()
+            print(f"fundamentals: {f['with_data']} of {f['scanned']} scanned stocks have them · "
+                  f"{f['fetched']} pages fetched in this last step")
+        except Exception as e:
+            print(f"fundamentals skipped: {type(e).__name__}: {e}")
     try:                                              # what the scans ran on, for the dashboard
         from data_health import write as _health
         for c in _health()["checks"]:

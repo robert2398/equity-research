@@ -1,4 +1,4 @@
-"""Annual fundamentals for any NSE company from its public screener.in page, point-in-time.
+"""Annual and quarterly fundamentals for any NSE company from its public screener.in page, point-in-time.
 
 Why: the bagger fundamentals study (bagger_fundamentals.py) only had the 50 winners. To test
 whether fundamentals separate winners from LOSERS among Next Bull signals, every signalled
@@ -8,10 +8,13 @@ balance sheet, cash flow, ratios and yearly shareholding (robots.txt allows /com
 Fetching: one page per company (consolidated; the standalone page when the consolidated one
 has no sales), ~3 s apart. Two caches, both permanent (local, under the gitignored state/):
   state/screener/<SYM>_c|s.html     the raw pages, so a parser fix never needs a re-download
-  state/fundamentals/<SYM>.json     the parsed annual table + basis, URL and fetch date: the
-                                    store every study reads (load_store), refreshed only when
-                                    older than the caller's max age (fetch(max_age_days=...))
+  state/fundamentals/<SYM>.json     the parsed annual and quarterly tables, headline figures,
+                                    basis, URL and fetch date: the store every study reads
 Parsing uses the standard library only.
+
+Daily refresh: run_daily.py calls refresh() for the stocks on a scan list and nothing else. A page
+is fetched when the company is not on file or a newer quarter should be out (due()); a failed
+download keeps the old page and data.
 
 Point-in-time: a fiscal year counts as known KNOWN_LAG days after its period end (results
 are due within 60 days of a March year-end; 75 gives slack), so a signal is judged only on
@@ -29,6 +32,8 @@ import json
 import re
 import sys
 import time
+from datetime import date
+from html import unescape
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -43,7 +48,11 @@ HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/
            "Accept": "text/html,application/xhtml+xml"}
 PAUSE = 3.0
 KNOWN_LAG = 75
-SECTIONS = ("profit-loss", "balance-sheet", "cash-flow", "ratios")
+SECTIONS = ("profit-loss", "balance-sheet", "cash-flow", "ratios", "quarters")
+QUARTERLY = ("quarters", "shareholding_q")       # these feed quarterly(), the rest annual()
+REFRESH_DAYS = 120                               # refetch a page this old whatever it holds
+RETRY_DAYS = 14                                  # days between two tries for a newer quarter
+RESULTS_AFTER = 15                               # days after a quarter ends before results are looked for
 # row label (lower-case, without the '+' expander) -> field; first match wins
 ROWS = {
     "sales": ("sales", "revenue"),
@@ -129,9 +138,7 @@ def parse(html: str) -> dict[str, pd.DataFrame]:
     for t in p.tables:
         sec = t["section"]
         if sec == "shareholding":
-            if t["tab"] != "yearly-shp":
-                continue
-            name = "shareholding"
+            name = "shareholding" if t["tab"] == "yearly-shp" else "shareholding_q"
         elif sec in SECTIONS:
             name = sec
         else:
@@ -160,7 +167,33 @@ def parse(html: str) -> dict[str, pd.DataFrame]:
 
 
 def annual(tables: dict[str, pd.DataFrame]) -> pd.DataFrame:
-    """One row per period end with the ROWS fields (NaN where a page lacks the row)."""
+    """One row per fiscal period end with the ROWS fields (NaN where a page lacks the row)."""
+    return _rows_by_period({k: v for k, v in tables.items() if k not in QUARTERLY})
+
+
+def quarterly(tables: dict[str, pd.DataFrame]) -> pd.DataFrame:
+    """The same for quarterly results and quarterly shareholding (half-years for most SMEs)."""
+    return _rows_by_period({k: v for k, v in tables.items() if k in QUARTERLY})
+
+
+_TOP = re.compile(r'class="name">\s*([^<]+?)\s*</span>.*?class="number">\s*([^<]*?)\s*</span>', re.S)
+_NAME = re.compile(r"<h1[^>]*>(.*?)</h1>", re.S)
+
+
+def headline(html: str, tables: dict[str, pd.DataFrame]) -> dict:
+    """Company name, market cap and price on the day the page was fetched, and whether it is a lender
+    (banks and finance companies: sales, debt and cash flow mean something else there)."""
+    i = html.find('id="top-ratios"')
+    top = {k.lower(): _num(v) for k, v in _TOP.findall(html[i:html.find("</ul>", i)])} if i >= 0 else {}
+    name = _NAME.search(html)
+    pl = tables.get("profit-loss")
+    val = lambda k: None if not np.isfinite(top.get(k, np.nan)) else top[k]          # noqa: E731
+    return {"name": unescape(" ".join(re.sub(r"<[^>]+>", " ", name.group(1)).split())) if name else None,
+            "mcap_cr": val("market cap"), "price": val("current price"),
+            "lender": bool(pl is not None and "financing profit" in pl.index)}
+
+
+def _rows_by_period(tables: dict[str, pd.DataFrame]) -> pd.DataFrame:
     frames = []
     for name, df in tables.items():
         f = {}
@@ -184,10 +217,19 @@ def _path(sym: str, basis: str) -> Path:
     return CACHE / f"{re.sub(r'[^A-Za-z0-9&_-]', '_', sym)}_{'c' if basis else 's'}.html"
 
 
-def _get(client, sym: str, basis: str) -> str | None:
-    """Cached page text; None for a page that does not exist (cached as an empty file)."""
+class FetchError(RuntimeError):
+    """The page could not be read this time (it may well exist)."""
+
+
+class SlowDown(FetchError):
+    """Screener asked us to stop for now."""
+
+
+def _get(client, sym: str, basis: str, fresh: bool = False) -> str | None:
+    """Page text, from the cache unless `fresh`; None for a page that does not exist (cached as an
+    empty file). A saved page is only replaced by a page that arrived."""
     p = _path(sym, basis)
-    if p.exists():
+    if p.exists() and not fresh:
         txt = p.read_text(encoding="utf-8")
         return txt or None
     for attempt in range(3):
@@ -203,11 +245,13 @@ def _get(client, sym: str, basis: str) -> str | None:
         if r.status_code == 404:
             p.write_text("", encoding="utf-8")
             return None
-        if r.status_code == 429:                        # slow down and retry
+        if r.status_code == 429:                        # slow down: one retry, then stop for today
+            if attempt:
+                raise SlowDown("screener.in asked us to slow down")
             time.sleep(60)
             continue
-        return None
-    return None
+        raise FetchError(f"HTTP {r.status_code}")
+    raise FetchError("no answer from screener.in")
 
 
 # --------------------------------------------------------------------------- permanent store
@@ -222,16 +266,25 @@ def _store_path(sym: str) -> Path:
     return STORE / f"{re.sub(r'[^A-Za-z0-9&_-]', '_', sym)}.json"
 
 
-def save_json(sym: str, a: pd.DataFrame, basis: str | None, fetched: str) -> None:
+def _records(a: pd.DataFrame | None) -> list[dict]:
+    if a is None or a.empty:
+        return []
+    return [{"period_end": str(pd.Timestamp(d).date()),
+             **{k: (None if pd.isna(v) else float(v)) for k, v in r.items()}}
+            for d, r in a.drop(columns=["symbol", "basis"], errors="ignore").iterrows()]
+
+
+def save_json(sym: str, a: pd.DataFrame, basis: str | None, fetched: str,
+              q: pd.DataFrame | None = None, head: dict | None = None) -> None:
     STORE.mkdir(parents=True, exist_ok=True)
-    rows = []
-    if not a.empty:
-        for d, r in a.drop(columns=["symbol", "basis"], errors="ignore").iterrows():
-            rows.append({"period_end": str(pd.Timestamp(d).date()),
-                         **{k: (None if pd.isna(v) else float(v)) for k, v in r.items()}})
     doc = {"symbol": sym, "basis": basis, "fetched": fetched, "source": "screener.in",
            "url": URL.format(sym=sym, basis="consolidated/" if basis == "C" else ""),
-           "known_lag_days": KNOWN_LAG, "annual": rows}
+           "known_lag_days": KNOWN_LAG, "annual": _records(a), "quarterly": _records(q),
+           "headline": head or {}}
+    _write_doc(sym, doc)
+
+
+def _write_doc(sym: str, doc: dict) -> None:
     tmp = _store_path(sym).with_suffix(".tmp")
     tmp.write_text(json.dumps(doc, indent=1), encoding="utf-8")
     tmp.replace(_store_path(sym))
@@ -240,6 +293,39 @@ def save_json(sym: str, a: pd.DataFrame, basis: str | None, fetched: str) -> Non
 def load_json(sym: str) -> dict | None:
     p = _store_path(sym)
     return json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
+
+
+def load_full(sym: str) -> dict | None:
+    """load_json, with the quarterly and headline parts read from the saved page when the record is from
+    before they were kept. No network."""
+    doc = load_json(sym)
+    if doc is None or "quarterly" in doc:
+        return doc
+    p = _path(sym, "" if doc.get("basis") == "S" else "consolidated/")
+    html = p.read_text(encoding="utf-8") if doc.get("basis") and p.exists() else ""
+    t = parse(html) if html else {}
+    doc.update(quarterly=_records(quarterly(t)) if t else [], headline=headline(html, t) if t else {})
+    _write_doc(sym, doc)
+    return doc
+
+
+def due(doc: dict | None, today: date | None = None) -> bool:
+    """Should this company's page be fetched again? Yes when it is not on file, is REFRESH_DAYS old, or a
+    newer quarter should be out by now and the last try was RETRY_DAYS ago. Most SMEs report only for
+    March and September, so nothing newer is looked for in between."""
+    today = today or date.today()
+    if doc is None:
+        return True
+    age = (today - date.fromisoformat(doc["fetched"])).days
+    if age < RETRY_DAYS or age > REFRESH_DAYS:
+        return age > REFRESH_DAYS
+    have = [pd.Timestamp(r["period_end"]) for r in doc.get("quarterly") or [] if r.get("sales") is not None]
+    if not have:
+        return True
+    half_yearly = len(have) > 1 and {d.month for d in have} <= {3, 9}
+    ends = pd.date_range(end=pd.Timestamp(today) - pd.Timedelta(days=RESULTS_AFTER), periods=4, freq="QE-DEC")
+    want = [e for e in ends if e.month in (3, 9) or not half_yearly][-1]
+    return max(have) < want
 
 
 def _frame(doc: dict) -> pd.DataFrame:
@@ -261,50 +347,97 @@ def load_store(symbols=None) -> pd.DataFrame:
     return pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()
 
 
-def _parse_pages(pages: list[tuple[str, str | None]]) -> tuple[pd.DataFrame, str | None]:
+def _parse_pages(pages: list[tuple[str, str | None]]) -> tuple[pd.DataFrame, str | None, dict]:
+    """(annual table, "C" or "S", {q, head} for save_json) of the first page with two years of sales on it,
+    else of the first with two quarters: a company split off or listed lately has no full years yet."""
+    young = None
     for basis, html in pages:
         if not html:
             continue
-        a = annual(parse(html))
+        t = parse(html)
+        a = annual(t)
         if not a.empty and "sales" in a and a["sales"].notna().sum() >= 2 and a["sales"].abs().sum() > 0:
-            return a, ("C" if basis else "S")
-    return pd.DataFrame(), None
+            return a, ("C" if basis else "S"), {"q": quarterly(t), "head": headline(html, t)}
+        q = quarterly(t)
+        if young is None and not a.empty and "sales" in q and q["sales"].notna().sum() >= 2 and q["sales"].abs().sum() > 0:
+            young = a, ("C" if basis else "S"), {"q": q, "head": headline(html, t)}
+    return young or (pd.DataFrame(), None, {})
 
 
-def fetch(sym: str, client=None, max_age_days: int | None = None) -> pd.DataFrame:
-    """Annual fundamentals for one NSE symbol (consolidated, else standalone). Served from the
-    JSON store when it is younger than max_age_days (None = any age); else fetched, parsed
-    and stored."""
+def _full_years(a: pd.DataFrame) -> bool:
+    return "sales" in a and a["sales"].notna().sum() >= 2
+
+
+def _client():
     import httpx
-    from datetime import date
+    return httpx.Client(headers=HEADERS, timeout=30, follow_redirects=True)
+
+
+def fetch(sym: str, client=None, max_age_days: int | None = None, force: bool = False) -> pd.DataFrame:
+    """Annual fundamentals for one NSE symbol (consolidated, else standalone). Served from the
+    JSON store when it is younger than max_age_days (None = any age); else, or with `force`, fetched,
+    parsed and stored. Raises FetchError, leaving the store as it was, when the page does not arrive."""
     doc = load_json(sym)
-    if doc is not None and (max_age_days is None or
-                            (date.today() - date.fromisoformat(doc["fetched"])).days <= max_age_days):
+    if doc is not None and not force and (max_age_days is None or
+                                          (date.today() - date.fromisoformat(doc["fetched"])).days <= max_age_days):
         return _frame(doc)
     CACHE.mkdir(parents=True, exist_ok=True)
-    if doc is not None:                               # stale: drop the cached pages, fetch anew
-        for b in ("consolidated/", ""):
-            _path(sym, b).unlink(missing_ok=True)
+    order = ("", "consolidated/") if doc and doc.get("basis") == "S" else ("consolidated/", "")   # known page first
     own = client is None
-    client = client or httpx.Client(headers=HEADERS, timeout=30, follow_redirects=True)
+    client = client or _client()
     try:
         pages = []
-        for basis in ("consolidated/", ""):
-            pages.append((basis, _get(client, sym, basis)))
-            a, b = _parse_pages(pages[-1:])
-            if b:
+        for basis in order:                              # the second page only when the first lacks full years
+            pages.append((basis, _get(client, sym, basis, fresh=doc is not None)))
+            a, b, more = _parse_pages(pages)
+            if _full_years(a):
                 break
-        a, b = _parse_pages(pages)
-        save_json(sym, a, b, date.today().isoformat())
+        if b is None and doc and doc.get("annual"):
+            raise FetchError("the page came back without results")
+        save_json(sym, a, b, date.today().isoformat(), **more)
         return a.assign(symbol=sym, basis=b) if b else pd.DataFrame()
     finally:
         if own:
             client.close()
 
 
+def refresh(symbols, client=None, label: str = "fundamentals") -> list[str]:
+    """Fetch the pages that are due() among `symbols`, in the order given, and return the symbols
+    fetched. Never raises: a page that fails keeps its old data, and three failures in a row or a request
+    to slow down end the run, so the rest is picked up next time."""
+    todo = [s for s in dict.fromkeys(str(x) for x in symbols) if due(load_full(s))]
+    if not todo:
+        return []
+    print(f"{label}: {len(todo)} pages to fetch from screener.in, about "
+          f"{max(1, round(len(todo) * (PAUSE + 1.5) / 60))} min", flush=True)
+    done, failed, row = [], [], 0
+    own = client is None
+    try:
+        client = client or _client()
+        for k, s in enumerate(todo, 1):
+            try:
+                fetch(s, client, force=True)
+                done.append(s)
+                row = 0
+            except Exception as e:                       # one page never blocks the daily run
+                failed.append(s)
+                row += 1
+                print(f"  {s}: {type(e).__name__}: {e}", flush=True)
+                if row >= 3 or isinstance(e, SlowDown):
+                    print(f"  stopped; {len(todo) - len(done)} left for the next run", flush=True)
+                    break
+            if k % 25 == 0:
+                print(f"  {k}/{len(todo)}", flush=True)
+    except Exception as e:
+        print(f"{label} refresh skipped: {type(e).__name__}: {e}", flush=True)
+    finally:
+        if own and client is not None:
+            client.close()
+    return done
+
+
 def rebuild_store_from_cache() -> int:
     """Fill the JSON store from already-downloaded pages (no network)."""
-    from datetime import date
     n = 0
     syms = {p.stem.rsplit("_", 1)[0] for p in CACHE.glob("*.html")}
     for sym in sorted(syms):
@@ -315,10 +448,10 @@ def rebuild_store_from_cache() -> int:
                 pages.append((basis, p.read_text(encoding="utf-8") or None))
         if not pages:
             continue
-        a, b = _parse_pages(pages)
+        a, b, more = _parse_pages(pages)
         when = date.fromtimestamp(max(_path(sym, bb).stat().st_mtime for bb, _ in pages
                                       if _path(sym, bb).exists())).isoformat()
-        save_json(sym, a, b, when)
+        save_json(sym, a, b, when, **more)
         n += 1
     return n
 
@@ -326,12 +459,17 @@ def rebuild_store_from_cache() -> int:
 def fetch_many(symbols, out: Path | None = None, log_every: int = 25,
                max_age_days: int | None = None) -> pd.DataFrame:
     """Fetch a list of symbols (resumable: stored ones are skipped) into one long table."""
-    import httpx
     CACHE.mkdir(parents=True, exist_ok=True)
     parts, missing = [], []
-    with httpx.Client(headers=HEADERS, timeout=30, follow_redirects=True) as c:
+    with _client() as c:
         for k, s in enumerate(symbols, 1):
-            a = fetch(s, c, max_age_days)
+            try:
+                a = fetch(s, c, max_age_days)
+            except SlowDown:
+                raise
+            except FetchError as e:                    # not stored, so the next run tries it again
+                print(f"  {s}: {e}", flush=True)
+                a = pd.DataFrame()
             if a.empty:
                 missing.append(s)
             else:

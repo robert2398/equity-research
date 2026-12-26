@@ -28,7 +28,12 @@ class Tracker:
     # ------------------------------------------------------------------ update
     def update(self, as_of: str, actionable: list, watch: list, stale_sessions: int,
                cfg: dict) -> tuple[list[dict], list[dict]]:
-        """Fold today's scan into tracked formations. Returns (new_today, transitions)."""
+        """Fold today's scan into tracked formations. Returns (new_today, every transition dated as_of).
+
+        A trading day counts once. Running again on the same day, or on an older one, refreshes pivots,
+        stops and scores and can still record a new trigger, but ages nothing."""
+        last = self.data.get("as_of") or ""
+        new_session = as_of > last                       # ISO dates sort as text
         fresh_days = int(cfg["entry"]["fresh_trigger_sessions"])
         stale_max = int(cfg["entry"]["stale_formation_sessions"])
         cooldown = int(cfg["entry"]["cooldown_sessions"])
@@ -52,7 +57,8 @@ class Tracker:
                 self.data["formations"][sym] = f
                 new_today.append({"symbol": sym, "state": cand.state, "sector": cand.sector,
                                   "setups": cand.setups})
-            f["sessions_seen"] = int(f.get("sessions_seen", 0)) + 1
+            if new_session or prev_state is None:        # a stock first found on a second run counts too
+                f["sessions_seen"] = int(f.get("sessions_seen", 0)) + 1
             f["setups"] = cand.setups
             f["sector"] = cand.sector
             f["pivot"] = cand.pivot
@@ -81,7 +87,7 @@ class Tracker:
             upsert(c, False)
 
         # age / invalidate formations not seen today
-        for sym, f in list(self.data["formations"].items()):
+        for sym, f in list(self.data["formations"].items()) if new_session else []:
             if sym in seen_today:
                 continue
             f["cooldown_left"] = max(0, int(f.get("cooldown_left", 0)) - 1)
@@ -103,9 +109,9 @@ class Tracker:
                 del self.data["formations"][sym]
 
         self.data["last_run"] = datetime.now(timezone.utc).isoformat()
-        self.data["as_of"] = as_of
+        self.data["as_of"] = max(as_of, last)
         self.data["history"] = (self.data.get("history", []) + transitions)[-MAX_HISTORY:]
-        return new_today, transitions
+        return new_today, [t for t in self.data["history"] if t["date"] == as_of]
 
     def cooldown_blocked(self, symbol: str) -> bool:
         f = self.data["formations"].get(symbol)

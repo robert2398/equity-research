@@ -22,6 +22,12 @@ export async function fetchStock(symbol, asOf = null, tf = 'D') {
   return r.json();
 }
 
+/** The chart's Fundamentals tab: two check lists, results by quarter and owners, from the saved Screener page. */
+export async function fetchFundamentals(symbol) {
+  const r = await fetch(`/api/fundamentals/${encodeURIComponent(symbol)}`, { cache: 'no-store' }).catch(() => null);
+  return r?.ok ? r.json() : { error: 'not on file' };
+}
+
 export async function fetchReplayIndex() {
   const r = await fetch('/api/replay');
   if (!r.ok) return null;

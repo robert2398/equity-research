@@ -231,9 +231,11 @@ def _sme_cohort(dao, as_of, min_sessions: int = 260) -> dict[str, pd.DataFrame]:
     return out
 
 
-def run_scan(dao: DataAccess, market: dict, sme_as_of=None) -> dict:
+def run_scan(dao: DataAccess, market: dict, sme_as_of=None, fundamentals=None) -> dict:
     """market["as_of"] is the last Kite session. The SME scan runs on the exchange price files, which can be
-    weeks newer when the Kite login lapsed, so it uses their latest session unless sme_as_of is given."""
+    weeks newer when the Kite login lapsed, so it uses their latest session unless sme_as_of is given.
+    `fundamentals` (screener_fund.refresh) fetches the listed SMEs' company pages; the list is then built
+    again, because the promoter rule reads them."""
     cfg = dao.cfg
     bench_close = dao.bench_close("broad")
     sector_of = dao.sector_of()
@@ -272,6 +274,10 @@ def run_scan(dao: DataAccess, market: dict, sme_as_of=None) -> dict:
     try:
         from sme_watch import run as _sme_momentum
         sme_momentum = _sme_momentum(sme_as_of)
+        if fundamentals is not None:
+            from fundamentals import sme_names
+            if fundamentals(sme_names(sme_momentum), label="sme fundamentals"):
+                sme_momentum = _sme_momentum(sme_as_of)
     except Exception as e:
         sme_momentum = {"names": [], "error": f"{type(e).__name__}: {e}"}
         print(f"  sme momentum skipped: {sme_momentum['error']}")

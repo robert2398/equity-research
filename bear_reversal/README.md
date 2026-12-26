@@ -15,7 +15,7 @@ python daily.py                     # from repo root: does all four steps below
 python -m scanner auth login        # once per day (~06:00 IST expiry)
 python -m scanner data sync         # incremental candles into the shared store
 python -m scanner scan              # main scanner snapshot (Sectors / Top Movers tabs)
-python bear_reversal/run_daily.py   # scan -> dated report + charts + UI bundle
+python bear_reversal/run_daily.py   # scan -> new fundamentals for scanned stocks -> dated report + charts + UI bundle
 python bear_reversal/serve_ui.py    # interactive dashboard -> http://localhost:8123
 ```
 
@@ -47,7 +47,7 @@ Output, every run:
   2. **Regime** — stress / recent-stress / market-confirmed states and whether new entries are enabled (breadth gate) with the plan's exposure caps (25% improving, 60% confirmed).
   3. **Top stocks (actionable, max 5)** — fresh volume-confirmed triggers with a complete score ≥ 80; a quota is never filled with weaker names; zero is a valid result.
   4. **Watchlist (max 5, never entry-ready)** — pre-breakout candidates within 1 ATR of their pivot (provisional score, volume points withheld) and breadth-blocked triggers (full score).
-  5. **Changes since the last run** — state transitions (TRIGGERED / FAILED / EXPIRED / EXTENDED) from the persistent tracker.
+  5. **Changes on this trading day** — state transitions (TRIGGERED / FAILED / EXPIRED / EXTENDED) from the persistent tracker.
   6. **Coverage & limitations**.
 - `bear_reversal/reports/YYYY-MM-DD_breadth.svg` + `..._net_advances.svg` — charts.
 - `bear_reversal/state/state.json` — persistent formation tracker (WATCH → TRIGGERED → FAILED/EXPIRED/EXTENDED, 10-session re-entry cooldown).
@@ -286,7 +286,7 @@ into 2020-22 (post-covid run + 2022 washout) and 2023-24 (the 2023 run); 2025 en
   year of capital held: bear reversal V2 +29% (median trade +33%, 70% wins, steadiest);
   Next Bull raw +32% (median −5%, lottery-like); IPO rule A +249% (median +42%, but 72% of
   gains from the best tenth and mostly 2021–22); IPO rule B +49%.
-- **Fundamentals** (`screener_fund.py`): annual P&L, balance sheet, cash flow, ROCE and
+- **Fundamentals** (`screener_fund.py`; the daily fetch and the chart's Fundamentals tab: `docs/FUNDAMENTALS_2026-12-26.md`): annual P&L, balance sheet, cash flow, ROCE and
   yearly shareholding from each company's public screener.in page, ~3 s apart. Kept
   permanently as raw pages (`state/screener/`) and one JSON per company
   (`state/fundamentals/<SYM>.json`: figures, basis, URL, fetch date); a fiscal year counts

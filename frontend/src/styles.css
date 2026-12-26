@@ -115,6 +115,23 @@ button.stat:hover { border-color: #3b4960; background: var(--panel2); }
 .examples h3 { margin: 0 0 8px; font-size: 14px; }
 .examples p { margin: 8px 0 0; }
 
+/* ---------- fundamentals tab ---------- */
+.view-tabs { margin: 0 0 14px; }
+.panel .fund-title { font-size: 20px; margin: 0 0 2px; }
+.fund-lists { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr)); gap: 18px 34px; margin-top: 16px; }
+.fund-list h3 { font-size: 16px; margin: 0; }
+.fund-list p { margin: 2px 0 0; }
+.fund-count { color: var(--muted); font-weight: 500; font-size: 14px; margin-left: 6px; }
+.fund-list ul { list-style: none; margin: 10px 0 0; padding: 0; }
+.fund-list li { display: grid; grid-template-columns: 18px minmax(0, 1fr) minmax(0, 36%); gap: 10px; padding: 9px 0; border-top: 1px solid var(--border-soft); align-items: baseline; }
+.fund-list li .small { display: block; }
+.fund-value { text-align: right; font-variant-numeric: tabular-nums; }
+.tick { font-weight: 700; color: var(--muted); text-align: center; }
+.yes .tick { color: #4fcf92; } .no .tick { color: #ff7d93; }
+.fund-list .fund-note { border-top: 1px solid var(--border-soft); padding-top: 9px; }
+.fund-skip { margin: 0 0 12px; padding: 9px 12px; border-radius: 8px; background: #33202a; color: #ffc9d2; }
+.fund-say { margin: 0 0 8px; font-size: 13.5px; }
+
 /* ---------- tables ---------- */
 table { border-collapse: collapse; width: 100%; font-size: 13px; font-variant-numeric: tabular-nums; }
 th { text-align: right; color: var(--muted); font-weight: 500; font-size: 12.5px; padding: 8px 10px;

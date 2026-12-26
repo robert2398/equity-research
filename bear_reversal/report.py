@@ -188,7 +188,7 @@ def build_report(market: dict, scan: dict, transitions: list[dict], new_today: l
     if sm.get("note"):
         L += ["", f"_{sm['note']}_"]
 
-    L += ["", "## 5. Changes since the last run", ""]
+    L += ["", "## 5. Changes on this trading day", ""]
     if transitions:
         L += [f"- {t['date']}: **{t['symbol']}** → {t['event']} {t['detail']}" for t in transitions[-25:]]
     else:

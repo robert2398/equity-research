@@ -46,7 +46,6 @@ ROW_COLS = ["symbol", "close", "price", "mcap_cr", "rs126", "rs252", "turnover_c
             "thrust_count_63d", "deliv_ratio", "dd3y", "near52", "off_low52", "ret6m",
             "above50", "above200", "hi52_break_20d", "tight10", "ret1m",
             "vol63", "r2_63", "ext20", "ext50", "uc_signal"]
-FUND_MAX_AGE = 120           # days: refresh a listed name's screener fundamentals after this
 
 PHASE_NOTE = {
     "WASHOUT": "market sold out (< 35% of stocks above 200-DMA within 6 months), not yet "
@@ -76,20 +75,11 @@ def _score(df: pd.DataFrame, graded: pd.DataFrame | None = None) -> pd.Series:
 def _graded(df: pd.DataFrame, when, phase: str, group: pd.DataFrame | None = None) -> pd.DataFrame:
     """Fundamentals known today + the Next Bull lab's grade (nextbull_lab.grade): A+ / A / B / X,
     and the leader score (leader_score.py) from `group` = today's industry strength.
-    Screener pages are fetched only for listed names missing from the store or older than
-    FUND_MAX_AGE days (~3 s each, cached as JSON)."""
+    Screener pages are fetched only for listed names that are due (screener_fund.due; ~3 s each,
+    cached as JSON). A page that fails never blocks the screen."""
     from nextbull_lab import fund_features, grade
-    from screener_fund import HEADERS, fetch
-    import httpx
-    try:
-        with httpx.Client(headers=HEADERS, timeout=30, follow_redirects=True) as c:
-            for sym in df["symbol"].astype(str).unique():
-                try:
-                    fetch(sym, c, max_age_days=FUND_MAX_AGE)
-                except Exception as e:                # a fundamentals gap never blocks the screen
-                    print(f"  fundamentals skipped for {sym}: {type(e).__name__}: {e}")
-    except Exception as e:
-        print(f"  fundamentals refresh skipped: {type(e).__name__}: {e}")
+    from screener_fund import refresh
+    refresh(df["symbol"], label="next bull fundamentals")
     X = df.assign(date=pd.Timestamp(when)).reset_index(names="key")
     F = fund_features(X).set_index("key")
     G = grade(F, phase)

@@ -1,12 +1,15 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { fetchStock, fmtPct } from '../api.js';
 import Candles from '../components/Candles.jsx';
+import Fundamentals from '../components/Fundamentals.jsx';
+import { Seg } from '../components/ui.jsx';
 import {
   ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend,
 } from 'recharts';
 
 const RS_LABEL = { n500: 'vs Nifty 500', midcap: 'vs Midcap 150', smallcap: 'vs Smallcap 250' };
 const RANGES = ['6M', '1Y', '3Y', '5Y', 'ALL'];
+const VIEWS = [['technicals', 'Technicals'], ['fundamentals', 'Fundamentals']];
 
 // remembered chart preferences (per browser; the chart works without them)
 const pref = (k, dflt) => { try { return localStorage.getItem(`chart:${k}`) || dflt; } catch { return dflt; } };
@@ -16,6 +19,7 @@ export default function Detail({ bundle, focus, onOpen, asOf, clearAsOf, back = 
   const [symbol, setSymbol] = useState(focus || 'TECHM');
   const [input, setInput] = useState(focus || 'TECHM');
   const [data, setData] = useState(null);
+  const [view, setView] = useState('technicals');
   const [rsKeys, setRsKeys] = useState(['n500']);
   const [rsNorm, setRsNorm] = useState(true);
   const [tf, setTf] = useState(() => pref('tf', 'D'));
@@ -114,6 +118,8 @@ export default function Detail({ bundle, focus, onOpen, asOf, clearAsOf, back = 
         )}
       </div>
 
+      <div className="view-tabs"><Seg label="What to show" options={VIEWS} value={view} onChange={setView} /></div>
+      {view === 'fundamentals' ? <Fundamentals symbol={data.symbol} asOf={asOf} /> : <>
       <div className="grid cards" style={{ marginBottom: 12 }}>
         <div className="card"><div className="label">1W</div>
           <div className={r['1w'] >= 0 ? 'value pos' : 'value neg'}>{fmtPct(r['1w'])}</div></div>
@@ -204,6 +210,7 @@ export default function Detail({ bundle, focus, onOpen, asOf, clearAsOf, back = 
           <div className="small">{setupInfo.setup_conditions}</div>
         </div>
       )}
+      </>}
     </div>
   );
 }
