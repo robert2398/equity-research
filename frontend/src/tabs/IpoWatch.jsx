@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { fetchIpoWatch, fetchLedger, fmtNum, fmtPct } from '../api.js';
-import { DecideModal, LedgerButton, ledgerEpisode } from '../components/LedgerDecide.jsx';
-import { DataTable, Fold, MarketBar, PageHead, Pill, Score, Section, Seg, Stat, Sym } from '../components/ui.jsx';
+import { DecideModal, LedgerButton, MustTag, ledgerEpisode } from '../components/LedgerDecide.jsx';
+import { DataTable, Fold, MarketBar, PageHead, Pill, Score, Section, Seg, Stat, Sym, traded } from '../components/ui.jsx';
 
 const STATUS = {
   BUY: ['green', 'buy'], SECOND: ['hi', 'second list'], BREAKOUT: ['amber', 'breakout'], BASING: ['grey', 'basing'],
@@ -19,7 +19,6 @@ const VIEWS = [
 const BOARDS = [['all', 'Both boards'], ['SME', 'SME'], ['MAIN', 'Main board']];
 const RULE = { A: 'SME, calm listing', B: 'Main board', H: 'SME, hot listing', R: 'SME, later base' };
 const signed = (v, d = 0) => (v == null ? '–' : `${v >= 0 ? '+' : ''}${fmtPct(v, d)}`);
-const traded = (v) => (v == null ? '–' : v < 1 ? `₹${Math.round(v * 100)} lakh` : `₹${fmtNum(v, 1)} cr`);
 
 /** What happened, or what still has to happen, in words. */
 function Trigger({ r }) {
@@ -38,6 +37,8 @@ function columns({ onOpen, ledger, onLedger }) {
     { key: 'sym', label: 'Stock', left: true, value: (r) => r.symbol, render: (r) => (
       <Sym symbol={r.symbol} sub={r.company} onOpen={onOpen}
         title={r.mcap_now_cr != null ? `${r.company}: market cap ₹${Math.round(r.mcap_now_cr).toLocaleString('en-IN')} cr` : undefined}>
+        {r.signal_date && !building(r) && <MustTag r={ledgerEpisode(ledger, r.symbol, 'ipo')} />}
+        {r.must_ready && r.to_pivot <= 0.3 && <Pill tone="hi" title="a breakout here would be a must buy">if it breaks out: must buy</Pill>}
         {r.t2t && <Pill tone="amber" title="trade-to-trade segment: delivery only">T2T</Pill>}
         {!!r.warnings?.length && <Pill tone="amber" title={r.warnings.join(' · ')}>!</Pill>}</Sym>) },
     { key: 'rule', label: 'Rule', title: 'the letter is the buying rule it fits; no letter means none', left: true, value: (r) => r.tier || 'Z', render: (r) => (r.tier ? <span><b>{r.tier}</b> <span className="mut">{RULE[r.tier]}</span></span>
@@ -48,6 +49,8 @@ function columns({ onOpen, ledger, onLedger }) {
     { key: 'listed', label: 'Listed', value: (r) => r.listing_date, render: (r) => <span className="sym-cell" title={`${r.sessions} sessions ago`}><span>{r.listing_date}</span><span className="sym-sub">{signed(r.listing_gain)} on day one</span></span> },
     { key: 'close', label: 'Close ₹', title: 'sorts by the return since the issue price', value: (r) => r.from_issue, render: (r) => (
       <span className="sym-cell"><span>{fmtNum(r.close, 1)}</span><span className={`sym-sub ${r.from_issue >= 0 ? 'pos' : 'neg'}`}>{signed(r.from_issue)} on issue</span></span>) },
+    { key: 'size', label: 'Company size', title: 'shares outstanding times the close; SME must buys are ₹150 crore or less', value: (r) => r.size_cr ?? r.mcap_now_cr,
+      render: (r) => traded(r.size_cr ?? r.mcap_now_cr) },
     { key: 'tv', label: 'Traded a day', title: 'median of 20 sessions: how much you can realistically buy', value: (r) => r.turnover_cr,
       render: (r) => <span className={r.turnover_cr < 0.1 ? 'neg' : ''}>{traded(r.turnover_cr)}</span> },
     { key: 'why', label: 'Why it is not a buy', left: true, wrap: true, render: (r) => (r.why_not || []).join(' · ')

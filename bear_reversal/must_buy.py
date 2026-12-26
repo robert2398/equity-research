@@ -1,0 +1,142 @@
+"""Must buy: the one label that sits above every scan (Next Bull, SME, IPO).
+
+A signal is a must buy when it is one of these on the day it fires:
+
+  small SME    an SME BUY, or an SME IPO breakout (rule A, H or R), in a company worth
+               Rs 150 crore or less that trades Rs 5 lakh a day or more, while the market ladder
+               allows new positions (washout, attempt, prove it, confirmed)
+  strong leader  a Next Bull stock, grade A+ or A, with a leader score of 70 or more, once the
+               market ladder has reached prove it or confirmed
+
+The label is fixed on the signal day, because that is what was tested (must_buy_lab.py,
+reports/MUST_BUY_LAB.md). It adds nothing to a scan and removes nothing from one: it only says
+which of the listed signals had the best odds of a 5x. Those odds are about one in six, not a
+certainty, and about one in four lost more than 30%.
+
+Company size is point in time: NSE's monthly share count known on the day (the first later count
+before 2024), adjusted for splits, times the close.
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+SIZE_MAX_CR = 150.0          # company size on the signal day; every cut from 100 to 250 worked
+TRADED_MIN_CR = 0.05         # Rs 5 lakh: median traded value of the last 60 sessions
+LEADER_MIN = 70.0
+LEADER_RUNGS = ("PROVE IT", "CONFIRMED")
+SME_RUNGS = ("WASHOUT", "ATTEMPT", "PROVE IT", "CONFIRMED")   # where the ladder allows new positions
+IPO_LANES = ("A", "H", "R")  # SME-board IPO rules; B is main board
+OPEN_SESSIONS = 20           # bought up to 20 sessions late, must buys did as well as on day one
+RULE = {
+    "sme": f"SME BUY or SME IPO breakout (rule A, H or R), company worth ₹{SIZE_MAX_CR:.0f} crore or less, "
+           f"₹{TRADED_MIN_CR * 100:.0f} lakh or more traded a day, market ladder not in mature bull or neutral",
+    "main": f"Next Bull grade A+ or A with a leader score of {LEADER_MIN:.0f} or more, "
+            "once the market ladder is at prove it or confirmed",
+    "open_sessions": OPEN_SESSIONS, "size_max_cr": SIZE_MAX_CR, "traded_min_cr": TRADED_MIN_CR,
+    "leader_min": LEADER_MIN}
+
+
+def _known(x) -> bool:
+    return x is not None and np.isfinite(x)
+
+
+def _money(cr: float) -> str:
+    return f"₹{cr * 100:.0f} lakh" if cr < 1 else f"₹{cr:.1f} crore"
+
+
+def check_small(size_cr, traded_cr, rung) -> list[str]:
+    """What a small-company signal is missing; [] = it qualifies."""
+    miss = []
+    if not _known(size_cr):
+        miss.append("company size is not on file yet (NSE's monthly share count)")
+    elif size_cr > SIZE_MAX_CR:
+        miss.append(f"company is worth ₹{size_cr:,.{1 if size_cr < 200 else 0}f} crore, over {SIZE_MAX_CR:.0f}")
+    if not _known(traded_cr) or traded_cr < TRADED_MIN_CR:
+        miss.append(f"trades {_money(traded_cr) if _known(traded_cr) else 'too little'} a day, "
+                    f"under {_money(TRADED_MIN_CR)}")
+    if rung not in SME_RUNGS:
+        miss.append(f"the market was at {str(rung or 'an unknown rung').lower()} when it fired: no new positions")
+    return miss
+
+
+def check_leader(grade, leader, rung) -> list[str]:
+    """What a Next Bull signal is missing; [] = it qualifies."""
+    miss = []
+    if grade not in ("A+", "A"):
+        miss.append(f"grade {grade or 'unknown'}, needs A+ or A")
+    if not _known(leader) or leader < LEADER_MIN:
+        miss.append(f"leader score {int(leader) if _known(leader) else 'unknown'}, needs {LEADER_MIN:.0f}")
+    if rung not in LEADER_RUNGS:
+        miss.append(f"the market was at {str(rung or 'an unknown rung').lower()} when it fired, needs prove it")
+    return miss
+
+
+def label(ep: dict, rung: str | None) -> dict:
+    """must_buy, must_why and must_miss for one ledger episode, from the facts of its signal day:
+    first_grade / first_leader (Next Bull), size_cr / traded_cr (SME, IPO), and the ladder rung
+    on that day. must_miss is None for setups that can never qualify (main-board IPOs, stocks that
+    left the SME board, bear reversals, repeats and breakouts the scan itself rejected)."""
+    board = ep.get("board", "main")
+    if board == "main":
+        miss = check_leader(ep.get("first_grade"), ep.get("first_leader"), rung)
+        why = (f"leader score {ep['first_leader']:.0f}, grade {ep['first_grade']}, market at {rung.lower()}"
+               if not miss else None)
+    elif (board == "sme" and not ep.get("migrant") and not ep.get("repeat_signal") and not ep.get("low_promoter")) or (
+            board == "ipo" and ep.get("ipo_board") == "SME" and ep.get("ipo_tier") in IPO_LANES):
+        miss = check_small(ep.get("size_cr"), ep.get("traded_cr"), rung)
+        why = f"small company, ₹{ep['size_cr']:.0f} crore, {_money(ep['traded_cr'])} traded a day" if not miss else None
+    else:
+        return {"must_buy": False, "must_why": None, "must_miss": None}
+    return {"must_buy": not miss, "must_why": why, "must_miss": miss}
+
+
+def add_size(row: dict, facts: dict | None, symbol: str, day, rung: str | None, eligible: bool) -> None:
+    """size_cr on a scan row, in place, and must_ready: a stock that has not broken out yet, but
+    whose breakout would be a must buy at today's size, traded value and market rung."""
+    size, traded = fact(facts, "size_cr", day, symbol), fact(facts, "traded_cr", day, symbol)
+    row["size_cr"] = None if size is None else round(size, 1)
+    row["must_ready"] = bool(eligible and not check_small(size, traded, rung))
+
+
+def share_counts(w: dict) -> pd.DataFrame:
+    """session x symbol: shares outstanding on the panel's split-adjusted basis, each NSE count
+    holding from its date on (the first one also covers earlier sessions)."""
+    from ipo_data import SME_MCAP
+    raw, adj = w["close_raw"].ffill(), w["close"].ffill()
+    files = sorted(Path(SME_MCAP).glob("*.parquet"))
+    if not files:
+        return pd.DataFrame(np.nan, index=adj.index, columns=adj.columns)
+    obs = pd.concat([pd.read_parquet(f) for f in files], ignore_index=True)
+    obs["date"] = pd.to_datetime(obs["date"])
+    p = obs[obs["symbol"].isin(adj.columns)].pivot_table(index="date", columns="symbol", values="shares", aggfunc="last")
+    i = adj.index.searchsorted(p.index, "right") - 1
+    p, i = p[i >= 0], i[i >= 0]
+    basis = (raw / adj).to_numpy()[i][:, adj.columns.get_indexer(p.columns)]
+    p = p * basis                                     # NaN where the stock had no price yet: next count
+    # a count dated on a closed day belongs to the next session: known from its own date on
+    p = p.reindex(adj.index.union(p.index)).ffill().bfill().reindex(adj.index)
+    return p.reindex(columns=adj.columns)
+
+
+def small_facts(w: dict) -> dict[str, pd.DataFrame]:
+    """size_cr and traded_cr of every stock on the SME panel on every session."""
+    return {"size_cr": share_counts(w) * w["close"].ffill() / 1e7,
+            "traded_cr": w["turnover"].rolling(60, min_periods=5).median() / 1e7}
+
+
+def fact(facts: dict | None, name: str, day, symbol: str) -> float | None:
+    """One value of small_facts, or None when it is not known."""
+    f = None if facts is None else facts.get(name)
+    if f is None or symbol not in f.columns:
+        return None
+    i = f.index.searchsorted(pd.Timestamp(day), "right") - 1
+    v = float(f[symbol].iat[i]) if i >= 0 else np.nan
+    return round(v, 4) if np.isfinite(v) else None

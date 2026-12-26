@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import pytest
 
 HERE = Path(__file__).resolve().parent
@@ -399,3 +400,26 @@ def test_view_merges_ipo_market(tmp_path, monkeypatch):
     assert p["entry_adj"] == 50 and p["ret"] == pytest.approx(0.10)
     assert sl._load_user()["entries"]["IPO.NEWCO:2026-01-05"]["board"] == "ipo"
     assert sl.held_ids("ipo") == {"IPO.NEWCO:2026-01-05"} and sl.held_ids("sme") == set()
+
+
+def test_a_decided_signal_survives_when_corrected_prices_remove_it(tmp_path, monkeypatch):
+    dates = pd.bdate_range("2026-11-02", periods=10)
+    old = lambda sym, k: {"id": f"IPO.{sym}:{dates[k].date()}", "symbol": sym, "key": f"IPO.{sym}", "board": "ipo",
+                          "first_date": str(dates[k].date()), "last_on": str(dates[k + 1].date()), "first_price": 10.0,
+                          "start": 0, "close": [10.0], "raw": [10.0], "on_list_today": True, "live": True}
+    path = tmp_path / "ipo.json"
+    path.write_text(json.dumps({"episodes": [old("MINE", 1), old("OTHER", 1), old("GONE", 2), old("SAME", 4)]}))
+    monkeypatch.setattr(sl, "USER", tmp_path / "u.json")
+    decided = {f"IPO.MINE:{dates[1].date()}": {"status": "BOUGHT"}, f"IPO.GONE:{dates[2].date()}": {"status": "WAIT"},
+               f"IPO.SAME:{dates[4].date()}": {"status": "WAIT"}}
+    sl.USER.write_text(json.dumps({"entries": decided}))
+    prices = lambda ep, b0: None if ep["symbol"] == "GONE" else (np.arange(b0, 10.0), np.arange(b0, 10.0))
+    now = [dict(old("SAME", 4), start=0), dict(old("NEW", 6), start=2)]
+    eps, first = sl.keep_decided(path, now, 4, dates, prices)
+    by = {e["symbol"]: e for e in eps}
+    assert set(by) == {"SAME", "NEW", "MINE"} and first == 1       # only what you decided on comes back
+    assert (by["MINE"]["start"], by["SAME"]["start"], by["NEW"]["start"]) == (0, 3, 5)
+    assert by["MINE"]["close"][0] == 1 and len(by["MINE"]["close"]) == 9
+    assert by["MINE"]["on_list_today"] is False and by["MINE"]["sessions_since_last"] == 7
+    same, f0 = sl.keep_decided(path, [], 9, dates, lambda ep, b0: None)
+    assert (same, f0) == ([], 9)

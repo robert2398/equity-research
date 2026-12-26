@@ -55,6 +55,22 @@ _RATIOS = sorted({1 / 2, 1 / 3, 1 / 4, 1 / 5, 1 / 10, 2 / 5, 2 / 3, 3 / 4, 3 / 5
 RATIO_TOL = 0.04          # observed gap must sit within 4% of a standard ratio
 MIN_GAP = 0.25            # beyond typical daily price bands (<= 20%)
 MAX_SESSION_GAP = 10      # after a long suspension a big gap can be a real repricing
+# share of stocks whose previous close is not the last close on file: at most 12% on any normal
+# session since 2020, 50-95% on the seven that followed a session we had not downloaded
+MISSING_SHARE = 0.40
+MISSING_MIN_STOCKS = 50
+
+
+def missing_session_days(raw: pd.DataFrame) -> pd.DatetimeIndex:
+    """Sessions that follow one we do not have (NSE also trades on some weekends: Diwali, budget
+    day). Their previous close is the close of the missing day, so in most stocks it does not
+    match the last close on file. `raw` = rows of key, date, prevclose, close."""
+    raw = raw.sort_values(["key", "date"])
+    prev = raw.groupby("key")["close"].shift(1)
+    off = ((raw["prevclose"] / prev - 1).abs() > FACTOR_TOL) & prev.notna()
+    n = prev.notna().groupby(raw["date"]).sum()
+    share = off.groupby(raw["date"]).sum() / n.clip(lower=1)
+    return pd.DatetimeIndex(share.index[(n >= MISSING_MIN_STOCKS) & (share > MISSING_SHARE)])
 
 
 def adjustment_factors(raw: pd.DataFrame, session_no: pd.Series | None = None) -> pd.Series:
@@ -65,12 +81,14 @@ def adjustment_factors(raw: pd.DataFrame, session_no: pd.Series | None = None) -
        remaining OPENING gap beyond normal daily price bands that matches a standard
        split/bonus ratio is treated as that corporate action too. Real crashes rarely
        land on such a ratio (and most stocks cannot gap > 20% in one session).
+    3) After a session we do not have, step 1 is skipped: the previous close then differs in
+       nearly every stock because the market moved, not because of corporate actions.
     """
     g = raw.groupby("key")
     prev_close = g["close"].shift(1)
     f = raw["prevclose"] / prev_close
     ok = f.notna() & np.isfinite(f) & (f > 0.02) & (f < 50) & ((f - 1).abs() > FACTOR_TOL)
-    f1 = f.where(ok, 1.0)
+    f1 = f.where(ok & ~raw["date"].isin(missing_session_days(raw)), 1.0)
 
     gap = raw["open"] / (prev_close * f1)
     close_gap = raw["close"] / (prev_close * f1)

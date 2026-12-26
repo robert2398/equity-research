@@ -15,11 +15,13 @@ import SignalLedger from './tabs/SignalLedger.jsx';
 import IpoWatch from './tabs/IpoWatch.jsx';
 import FnoAssistant from './tabs/FnoAssistant.jsx';
 import Today from './tabs/Today.jsx';
+import MustBuy from './tabs/MustBuy.jsx';
+import BullStart from './tabs/BullStart.jsx';
 import Sme from './tabs/Sme.jsx';
 import Evidence from './tabs/Evidence.jsx';
 
 const SECTIONS = [
-  ['Daily', [['today', 'Today'], ['ledger', 'Ledger']]],
+  ['Daily', [['today', 'Today'], ['start', 'Bull Start'], ['must', 'Must Buy'], ['ledger', 'Ledger']]],
   ['Find stocks', [['nbull', 'Next Bull'], ['ipo', 'IPO'], ['sme', 'SME'], ['candidates', 'Bear reversal'], ['detail', 'Stock chart']]],
   ['Market', [['overview', 'Overview'], ['breadth', 'Breadth'], ['sectors', 'Sectors'], ['movers', 'Top movers']]],
   ['Intraday', [['fno', 'F&O Assistant']]],
@@ -27,7 +29,7 @@ const SECTIONS = [
     ['bt_movers', 'Past top movers'], ['big_movers', 'Big movers']]],
 ];
 const LABEL = Object.fromEntries(SECTIONS.flatMap(([, items]) => items));
-const NEEDS_BUNDLE = new Set(['overview', 'breadth', 'sectors', 'movers', 'detail', 'candidates', 'sme']);
+const NEEDS_BUNDLE = new Set(['overview', 'sectors', 'movers', 'detail', 'candidates', 'sme']);
 const KITE_PAGES = new Set(['overview', 'sectors', 'movers', 'candidates']);   // built on Kite candles, not the exchange files
 const fromHash = () => { const id = window.location.hash.slice(1); return LABEL[id] ? id : null; };
 
@@ -115,13 +117,15 @@ export default function App() {
     switch (id) {
       case 'fno': return <FnoAssistant />;
       case 'today': return <Today bundle={bundle} onOpen={openStock} goTab={goTab} />;
+      case 'start': return <BullStart />;
+      case 'must': return <MustBuy bundle={bundle} onOpen={openStock} goTab={goTab} />;
       case 'sme': return <Sme bundle={bundle} onOpen={openStock} />;
       case 'evidence': return <Evidence />;
       case 'nbull': return <NextBullWatch onOpen={openStock} />;
       case 'ledger': return <SignalLedger onOpen={openStock} />;
       case 'ipo': return <IpoWatch onOpen={openStock} />;
       case 'overview': return <Overview bundle={bundle} onOpen={openStock} goTab={goTab} />;
-      case 'breadth': return <Breadth bundle={bundle} />;
+      case 'breadth': return <Breadth />;
       case 'sectors': return <Sectors bundle={bundle} onOpen={openStock} />;
       case 'movers': return <Movers bundle={bundle} onOpen={openStock} />;
       case 'detail': return <Detail bundle={bundle} focus={focus} onOpen={openStock} asOf={asOf}

@@ -43,14 +43,15 @@ def cache_dir():
     return get_settings().raw_dir / "corporate_actions"
 
 
-def sync_corporate_actions(start: str = "2014-01-01", end: str | None = None) -> dict:
+def sync_corporate_actions(start: str = "2014-01-01", end: str | None = None, folder=None) -> dict:
+    folder = folder or cache_dir()
     months = pd.period_range(pd.Timestamp(start), pd.Timestamp(end or date.today()), freq="M")
-    cache_dir().mkdir(parents=True, exist_ok=True)
+    folder.mkdir(parents=True, exist_ok=True)
     fetched = cached = failed = 0
     last_month = pd.Period(date.today(), freq="M")
     with httpx.Client(timeout=30.0, headers=HEADERS, follow_redirects=True) as c:
         for m in months:
-            path = cache_dir() / f"{m}.json"
+            path = folder / f"{m}.json"
             # a month is final only when its file was written after the month ended; a file
             # fetched mid-month would otherwise hide every later split of that month
             if (path.exists() and m < last_month
@@ -101,14 +102,14 @@ def is_spin_off(subject: str) -> bool:
     return "demerg" in s or "scheme of arrangement" in s or "composite scheme" in s
 
 
-def load_events() -> pd.DataFrame:
+def load_events(folder=None) -> pd.DataFrame:
     """One row per (isin key, ex-date) with the combined share-count multiplier.
 
     mult is NaN for a demerger / scheme of arrangement: shareholders receive shares of
     another company, which the price gap on the ex-date reflects.
     """
     rows = []
-    for f in sorted(cache_dir().glob("*.json")):
+    for f in sorted((folder or cache_dir()).glob("*.json")):
         for e in json.loads(f.read_text(encoding="utf-8")):
             mult = multiplier(e.get("subject", ""))
             isin = str(e.get("isin") or "")

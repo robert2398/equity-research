@@ -160,6 +160,17 @@ def _t2t_symbols() -> set[str]:
         return set()
 
 
+def _company_facts() -> dict | None:
+    """Company size and traded value of every SME stock (must_buy.small_facts)."""
+    try:
+        from must_buy import small_facts
+        from sme_data import load as load_sme
+        return small_facts(load_sme())
+    except Exception as e:                            # the scan runs without it; no must buys then
+        print(f"  company sizes skipped: {type(e).__name__}: {e}")
+        return None
+
+
 def lane(board: str, mcap, listing_gain: float, k: int) -> str | None:
     """The rule a breakout falls under: k = 0 for the first breakout, 1+ for a later base."""
     from ipo_lab import LG_MAX
@@ -253,19 +264,20 @@ def _row(r, g: pd.DataFrame, clock: str, ref: dict | None = None,
     elif big:
         why.append("main board ≥ ₹5,000cr at listing (less room to run)")
     if tier and not clock_ok:
-        why.append(f"bull clock {clock} — rule {tier} works in " + " / ".join(x.lower() for x in ok_clocks))
+        why.append(f"market filter reads {clock.lower()}; rule {tier} works in " + " / ".join(x.lower() for x in ok_clocks))
     row["why_not"] = why
     return row
 
 
 def ledger_episodes(ipo: dict, clk: pd.Series, clock_now: str,
                     ref: dict | None = None, n500: pd.Series | None = None,
-                    fund_map: dict | None = None) -> tuple[list[str], list[dict]]:
+                    fund_map: dict | None = None, facts: dict | None = None) -> tuple[list[str], list[dict]]:
     """Signal-ledger episodes: one per IPO breakout that passed the rule on its signal date
     (tier, listing gain, bull clock that day), within the ledger's backfill or still held.
     Closes sit on the union of trading dates, carried over days a thin SME did not trade."""
     from ipo_lab import breakouts, min_base_for
-    from signal_ledger import BACKFILL, IPO_PREFIX, LIVE, _r, held_ids
+    from must_buy import fact
+    from signal_ledger import BACKFILL, IPO_MARKET, IPO_PREFIX, LIVE, _r, held_ids, keep_decided
     t, px = ipo["table"].set_index("id"), ipo["prices"]
     dates = pd.DatetimeIndex(sorted(px["date"].unique()))
     last_i = len(dates) - 1
@@ -305,6 +317,9 @@ def ledger_episodes(ipo: dict, clk: pd.Series, clock_now: str,
             "listing_gain": _r(float(r["listing_gain"]), 4), "issue_price": float(r["issue_price"]),
             "first_date": str(g["date"].iloc[tb].date()), "first_price": _r(float(g["close_raw"].iloc[tb])),
             "first_mcap": _r(m * g["close"].iloc[tb] / c0, 0) if pd.notna(m) else None,
+            # company size and traded value on the signal day: must_buy.py judges SME listings on them
+            "size_cr": _r(fact(facts, "size_cr", g["date"].iloc[tb], r.get("key")), 1) if r["board"] == "SME" else None,
+            "traded_cr": fact(facts, "traded_cr", g["date"].iloc[tb], r.get("key")) if r["board"] == "SME" else None,
             "first_tier_a": False, "first_small": False, "tier_a_now": False, "small_now": False,
             "last_on": str(last_on.date()), "sessions_on": int(min(age, FRESH) + 1), "streaks": 1,
             "on_list_today": bool(age <= FRESH and traded_recently and clock_now in ok_clocks),
@@ -314,6 +329,15 @@ def ledger_episodes(ipo: dict, clk: pd.Series, clock_now: str,
             "close": [_r(x) for x in close.to_numpy(float)],
             "raw": [_r(x) for x in raw.to_numpy(float)],
         })
+
+    def prices(old, b0):
+        ids = t.index[t["symbol_now"] == old["symbol"]]
+        if not len(ids):
+            return None
+        s = px[px["id"] == ids[0]].sort_values("date").set_index("date")[["close", "close_raw"]]
+        s = s.reindex(dates[b0:]).ffill()
+        return s["close"].to_numpy(float), s["close_raw"].to_numpy(float)
+    eps, first = keep_decided(IPO_MARKET, eps, first, dates, prices)
     return [str(d.date()) for d in dates[first:]], eps
 
 
@@ -340,6 +364,7 @@ def sort_key(x: dict) -> tuple:
 def run(max_age: int = 300) -> dict:
     """IPOs listed within the last `max_age` sessions (the signal window is the first 252)."""
     from ipo_data import load
+    from must_buy import IPO_LANES, add_size
     ipo = load(refresh=True)
     t, px = ipo["table"], ipo["prices"]
     clk = _clock_today()
@@ -350,17 +375,23 @@ def run(max_age: int = 300) -> dict:
     n500 = _n500_bench()
     fund_map = _fund_lookup(t["symbol_now"].astype(str).tolist(), last)
     t2t_syms = _t2t_symbols()
+    ladder = _ladder_today(str(last.date()))
+    facts = _company_facts()
     rows = []
     for r in t.itertuples(index=False):
         r = r._asdict()
         g = px[px["id"] == r["id"]].sort_values("date")
         if g.empty or len(g) > max_age + 1 or g["date"].iloc[-1] < last - pd.Timedelta(days=10):
             continue
-        rows.append(_row(r, g.reset_index(drop=True), clk["phase"], ref, n500, fund_map, t2t_syms))
+        row = _row(r, g.reset_index(drop=True), clk["phase"], ref, n500, fund_map, t2t_syms)
+        if r["board"] == "SME":
+            add_size(row, facts, r["key"], last, (ladder or {}).get("state"),
+                     row["tier"] in IPO_LANES and row["clock_ok"] and row["status"] in ("BASING", "REBASING"))
+        rows.append(row)
     try:                                              # IPO buy signals in the signal ledger
         from ipo_lab import clock
         from signal_ledger import write_ipo_market
-        ldates, eps = ledger_episodes(ipo, clock(), clk["phase"], ref, n500, fund_map)
+        ldates, eps = ledger_episodes(ipo, clock(), clk["phase"], ref, n500, fund_map, facts)
         write_ipo_market(str(last.date()), ldates, eps)
         ledger_n = len(eps)
     except Exception as e:
@@ -369,7 +400,6 @@ def run(max_age: int = 300) -> dict:
     order = ORDER
     rows.sort(key=sort_key)
     from market_ladder import slim, stage_for
-    ladder = _ladder_today(str(last.date()))
     size = stage_for("ipo", ladder)                   # None unless the ladder sizes IPO signals
     for x in rows:
         if size and x["status"] == "BUY":

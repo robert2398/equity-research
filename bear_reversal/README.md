@@ -30,7 +30,7 @@ zero-dependency server (static React build + JSON APIs). The dashboard lives in
 `frontend/` (Vite + React + Recharts + TradingView lightweight-charts). Pages:
 
 - **Daily:** Today (market, new signals in buying order, holdings and stops, names close to a signal, data
-  health) and Ledger.
+  health), Bull Start (has a bull run started), Must Buy and Ledger.
 - **Find stocks:** Next Bull, IPO, SME, Bear reversal, Stock chart.
 - **Market:** Overview, Breadth, Sectors, Top movers.
 - **Intraday:** F&O Assistant.
@@ -76,8 +76,14 @@ make a 20-stock book earn more. Test: `python bear_reversal/leader_lab.py` -> `r
 Evidence page. Summary: `docs/SCAN_AUDIT_2026-12-26.md`.
 
 **Data health (`data_health.py`).** The daily run downloads the ISIN files and the split record, then checks
-how old every source is and lists falls that look like a missed split. Result: `ui_data/data_health.json`,
-shown on Today.
+how old every source is, whether a trading day is missing, and lists falls that look like a missed split.
+Result: `ui_data/data_health.json`, shown on Today.
+
+**Weekend sessions.** NSE sometimes trades on a weekend (Diwali, budget day). Until 26 Dec 2026 `bhavcopy.py` asked for
+weekdays only. It now also asks for recent weekend days, and for the days just before any session on which more than 40%
+of stocks have a previous close that is not their last close on file (`scanner.data.pit.missing_session_days`). If the
+missing file never comes, prices are no longer rescaled as if every stock had split. `python bear_reversal/bhavcopy.py gaps`
+lists such days.
 
 **Market cap vs the ₹200 price rule (lab, 31 Oct).** Swapping the price rule for a market-cap
 cap made the signal worse at the same breadth: cap ≤ ₹2,000 cr gave a 10x lift of 5.2x / 4.0x,
@@ -86,6 +92,13 @@ lift in 2020-24). Adding cap ≤ ₹1,000 cr on top of the price rule gave 10.5x
 S tag. Pre-2024 caps use the 2024 share count, so later diluters look too big; stocks
 delisted before 2024 have no cap, so these comparisons are made on the known-cap stocks. Rules and their tested hit rates: `docs/BIG_MOVERS_RESEARCH_PLAN.md` §5b.
 
+**Must buy (`must_buy.py`, 26 Dec 2026).** One label above every scan, fixed on the signal day: an SME BUY or SME
+IPO breakout (rules A, H, R) in a company of ₹150 crore or less trading ₹5 lakh or more a day, or a Next Bull A+/A with a
+leader score of 70 or more once the ladder is at prove it or confirmed. 16% reached 5x against 6% of the other signals
+(2016-26), and 22% lost over 30%. It leads the ledger queue for 20 sessions and has its own page. Test:
+`python bear_reversal/must_buy_lab.py`; limits: `docs/MUST_BUY_2026-12-26.md`. Rerun the lab to refresh the page's record;
+the daily run does not.
+
 **Signal ledger (Signal Ledger tab, `signal_ledger.py`).** The daily list flickers: a name's median streak is 3 sessions, 68% come back within 20 sessions, and about 9 genuinely new names arrive a month. So the ledger tracks *episodes*. An episode starts on the first signal after 60 quiet sessions and stays live 60 sessions after the last one.
 
 - **Daily run** (via `next_bull_watch.run`): refreshes `ui_data/signal_ledger_market.json` with every episode of the last year, its A/S tags, and closes since the first signal.
@@ -93,7 +106,7 @@ delisted before 2024 have no cap, so these comparisons are made on the known-cap
 - **Queue:** new, live P1–P5 Next Bull / SME / IPO signals plus actionable bear-reversal breakouts (labelled BR), with a first signal aged 0–4 sessions on the source scanner's calendar. Newer market sessions still age a stale snapshot. Each SME breakout has its own first-signal date; only the current buy window automatically enters the queue. **Wait and Researching decisions always stay in Queue until marked Passed, Bought or Exited**, regardless of age, grade or scanner eligibility, and have separate Wait and Researching tabs. Only New entries can expire automatically. The queue card shows counts by source. Other P6/P7 and older signals remain in the other views.
 - **Comments:** saving a new comment records a UTC timestamp and preserves earlier comments. Comments and ledger rows show the most recent comment first; undated rows follow in priority order. Legacy comments with a recorded buy date have been backfilled with that date and display “buy date” without a time. Comments without a buy date remain undated. The comment editor has a full-screen toggle (Escape restores its normal size), and displays recorded timestamps in the browser's local timezone.
 - **The tab shows:**
-  - the fresh-signal queue, newest comment first, then priority: P1 IPO A, P2 Next Bull grade A+, P3 grade A, P4 SME BUY, P5 IPO B. P6 grade B (clock not ready) or leader score under 50, and P7 grade X, remain in other views. The **second list** (label 2nd: IPO rules H and R, SMEs that just moved to the main board) is tracked but never queued: in tests a 20-stock book held fewer 5x winners with it, and earned less when it took slots from the main setups; A main-board episode is graded on its first signal, or on today's session while it is on today's list, with the fundamentals known that day; `?` on the grade = no fundamentals on file, so the fundamental vetoes were not checked. The small-cap / RS ≥ 95 tags are shown but no longer set the priority;
+  - the fresh-signal queue, newest comment first, then priority: must buys, P1 IPO A, P2 Next Bull grade A+, P3 grade A, P4 SME BUY, P5 IPO B. P6 grade B (clock not ready) or leader score under 50, and P7 grade X, remain in other views. The **second list** (label 2nd: IPO rules H and R, SMEs that just moved to the main board) is tracked but not queued unless a signal is a must buy: in tests a 20-stock book held fewer 5x winners with it, and earned less when it took slots from the main setups; A main-board episode is graded on its first signal, or on today's session while it is on today's list, with the fundamentals known that day; `?` on the grade = no fundamentals on file, so the fundamental vetoes were not checked. The small-cap / RS ≥ 95 tags are shown but no longer set the priority;
   - free slots;
   - for holdings: return and the trailing stop (close 50% below the highest close since your buy, on split-adjusted closes), with an alert when it is hit;
   - expired episodes.
@@ -316,8 +329,33 @@ far breadth (share of stocks above their 200-DMA) has recovered:
   half size in prove it / confirmed. It made no clear difference to a 20-stock book (`leader_lab.py`), so it was dropped.
 - **IPO signals are not sized** by default: the IPO rule was not regime-sensitive in the audit.
   Add `ipo` to `ladder.apply_to` in `bear_reversal.yaml` to size them too.
+- **One breadth number.** Every page shows `bagger_lab.Panel.breadth200`: NSE main-board stocks above their own 200-day
+  average, counting a stock that traded that day and on 160 of the last 200 sessions. The bull clock is no longer shown
+  as a second status; it still switches the scans' buy rules on and off (the "market filter").
 - **The sizes are untested defaults** (`ladder.size`), and the ladder rests on three or four real
   episodes since 2015. `python bear_reversal/market_ladder.py` prints today's rung.
+
+## Bull start signal (`market_ladder.start_frame`, `bull_start.py`, Bull Start page, 26 Dec 2026)
+
+Breadth has to hold a line for five sessions within nine months of a washout (under 35%): **get ready** at 45%, **start
+confirmed** at 60%. Get ready ends after five sessions back under 45%; a new washout ends both. Today shows an alert for
+five sessions after a line is crossed. Information only: no scan and no position size uses it.
+
+Six confirmed starts since 2015: four made 29-73% in the next year, the two of 2015 made 2-5% after falls of 20-21%. Get
+ready fired in 11 recoveries and 5 of them never confirmed; the worst (21 Jan 2020) fell 43% in six months. The lines were
+chosen on the same years. Evidence: `docs/BREADTH_AUDIT_2026-12-26.md`.
+
+**The page** opens with one number and one instruction (`market_ladder.guide`): under 45% make a list, 45% held five closes
+start entering, 60% held five closes full size, back under 45% for five closes stop new buying. The evidence is folded below it.
+The four winner examples are fixed text from a one-off check (audit, section 9).
+
+**Tested on 2000-2014 (`bull_start_old.py`).** Unchanged, on NSE's older files: 5 of 8 confirmed starts rose 25% or more in a
+year, against 43% of ordinary days. It caught 2003, 2009 and 2014, failed in 2001, July 2007 and 2012, and gives no warning of
+the end. `python bear_reversal/bull_start_old.py download` fetches the files into `data/raw/bhavcopy_old` (about 10 minutes, once),
+`... test` rebuilds the page's record (one minute). The daily run does neither. Do not tune the lines on these years.
+
+- **Decisions outlive price corrections.** A corrected price can move or remove a past signal. Signals you decided on are
+  kept from the previous ledger file with fresh closes (`signal_ledger.keep_decided`), on all three scans.
 
 ## Known deviations from the plan (disclosed in every report)
 

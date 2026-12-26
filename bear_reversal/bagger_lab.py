@@ -83,6 +83,7 @@ class Panel:
         valid = ~np.isnan(self.ma200) & ~np.isnan(self.c)
         above = (self.c > self.ma200) & valid
         self.breadth200 = pd.Series(above.sum(1) / np.maximum(valid.sum(1), 1), index=self.dates)
+        self.breadth_stocks = pd.Series(valid.sum(1), index=self.dates)      # how many it counts
 
     def signal_matrix(self) -> pd.DataFrame:
         """BAGGER SIGNAL for every stock on every session (vectorised twin of

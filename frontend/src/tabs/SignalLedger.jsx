@@ -8,6 +8,7 @@ import { DataTable, Fold, PageHead, Pill, Score, Section, Seg, Stat, Sym } from 
 
 const VIEWS = [
   ['queue', 'Queue', (r) => r.in_queue],
+  ['must', 'Must buy', (r) => r.must_buy],
   ['holdings', 'Holdings', (r) => r.status === 'BOUGHT'],
   ['wait', 'Wait', (r) => r.status === 'WAIT'],
   ['researching', 'Researching', (r) => r.status === 'RESEARCHING'],
@@ -21,6 +22,7 @@ const VIEWS = [
 const SOURCES = [['any', 'Every scan'], ['main', 'Next Bull'], ['ipo', 'IPO'], ['sme', 'SME'], ['bear', 'Bear reversal']];
 const NOTE = {
   queue: 'Signals you commented on come first, newest comment on top. The rest are in buying order.',
+  must: 'Every must buy of the last year, newest first. A new one stays in the queue for 20 sessions.',
   topup: 'The market has climbed a rung since these fired. Holdings to top up come first.',
   second: 'Weaker setups (hot SME listings, later SME bases, stocks that just left the SME board). For slots the main setups cannot fill.',
   holdings: 'Sell on a close at or under the stop: 50% below the highest close since you bought.',
@@ -29,6 +31,8 @@ const NOTE = {
 /** Every setup in buying order with its record, from signal_ledger.py. */
 function Rules({ rules, ladder }) {
   const rows = [
+    rules.must && { p: 0, k: 'Must buy, SME', t: rules.must.sme, e: '2016-26: 18% of 116 reached 5x, against 3% of the larger SME signals' },
+    rules.must && { p: 0, k: 'Must buy, Next Bull', t: rules.must.main, e: '2016-26: 14% of 77 reached 5x, 47% reached 3x' },
     ...Object.entries(rules.ipo || {}).map(([k, v]) => ({ p: v.priority, k: `IPO ${k}`, t: v.group, e: v.hit2x })),
     ...Object.entries(rules.priority || {}).map(([k, v]) => ({ p: Number(k), k: 'Next Bull', t: v.group, e: v.evidence })),
     rules.sme && { p: rules.sme.priority, k: 'SME', t: rules.sme.group, e: rules.sme.hit2x },
@@ -41,10 +45,11 @@ function Rules({ rules, ladder }) {
       <div className="table-wrap"><table>
         <thead><tr><th>Order</th><th className="left">Setup</th><th className="left">Rule</th><th className="left">Record</th></tr></thead>
         <tbody>{rows.map((r) => (
-          <tr key={r.k + r.p} className="static"><td><b>{r.second ? '2nd' : `P${r.p}`}</b></td><td className="left">{r.k}</td>
+          <tr key={r.k + r.p} className="static"><td><b>{r.second ? '2nd' : r.p === 0 ? 'Must' : `P${r.p}`}</b></td><td className="left">{r.k}</td>
             <td className="left wrap">{r.t}</td><td className="left wrap">{r.e}</td></tr>))}</tbody>
       </table></div>
       <ul style={{ marginTop: 12 }}>
+        {rules.must && <li>Must buys stay in the queue for {rules.must.open_sessions} sessions: bought that late, they did as well in the tests.</li>}
         <li>P1 to P{rules.queue_max_priority} enter the queue while under {rules.queue_signal_age} sessions old. Wait and researching stay until you decide.</li>
         {z && <li>Next Bull and SME buys follow the market ladder: washout {sizeLabel(z.WASHOUT)}, attempt {sizeLabel(z.ATTEMPT)}, prove it {sizeLabel(z['PROVE IT'])},
           confirmed {sizeLabel(z.CONFIRMED)} of a position. Top-ups stay open for {ladder.carry_sessions} sessions. IPO buys are full size.</li>}
@@ -75,7 +80,7 @@ export default function SignalLedger({ onOpen }) {
   const bySource = data.rows.filter((r) => source === 'any' || r.board === source);
   const listed = bySource.filter(VIEWS.find(([id]) => id === view)[2]);
   // top-ups: holdings first, then by priority, names still on today's list, newest signal first
-  const rows = view !== 'topup' ? listed : [...listed].sort((a, b) =>
+  const rows = view === 'must' ? [...listed].sort((a, b) => b.first_date.localeCompare(a.first_date)) : view !== 'topup' ? listed : [...listed].sort((a, b) =>
     (a.ladder_action === 'TOP UP' ? 0 : 1) - (b.ladder_action === 'TOP UP' ? 0 : 1)
     || a.priority - b.priority || Number(b.on_list_today) - Number(a.on_list_today)
     || b.first_date.localeCompare(a.first_date));
@@ -91,7 +96,7 @@ export default function SignalLedger({ onOpen }) {
   const columns = [
     { key: 'n', label: '#', render: (r, i) => <span className="mut">{r.queue_rank && view === 'queue' && source === 'any' ? r.queue_rank : i + 1}</span> },
     { key: 'sym', label: 'Stock', left: true, value: (r) => r.symbol, render: (r) => <Sym symbol={r.symbol} sub={r.industry || r.sector || r.source_label} onOpen={onOpen}><Tags r={r} /></Sym> },
-    { key: 'pri', label: 'Order', title: 'buying order: P1 first; 2nd = second list; BR = bear reversal', value: (r) => -r.priority,
+    { key: 'pri', label: 'Order', title: 'buying order: must buys, then P1; 2nd = second list; BR = bear reversal', value: (r) => -r.priority,
       render: (r) => <><b>{r.priority_label || `P${r.priority}`}</b> <LedgerGrade r={r} /></> },
     { key: 'score', label: 'Score', title: 'the scan\'s own score; only Next Bull has a pass mark (50)', value: (r) => r.rank_score,
       render: (r) => <Score value={r.rank_score} cut={r.board === 'main' ? 50 : null} title={r.leader_note} /> },

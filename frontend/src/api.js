@@ -136,3 +136,8 @@ const getJson = async (url) => {
 export const fetchDataHealth = () => getJson('/api/data-health');
 /** The tests behind the rules (leader_lab.py). */
 export const fetchLeaderLab = () => getJson('/api/leader-lab');
+/** Breadth since 2015 and every past start signal (bull_start.py). */
+export const fetchBullStart = () => getJson('/api/bull-start');
+/** The same rule on 2000-2014, years it was not chosen on (bull_start_old.py). */
+export const fetchBullStartOld = () => getJson('/api/bull-start-old');
+export const fetchMustBuyLab = () => getJson('/api/must-buy-lab');

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { sizeLabel, ladderLine } from './LedgerDecide.jsx';
+import { sizeLabel } from './LedgerDecide.jsx';
 
 export const cx = (...a) => a.filter(Boolean).join(' ');
 
@@ -76,6 +76,10 @@ export function Sym({ symbol, sub, title, onOpen, children }) {
   );
 }
 
+/** A daily traded value or company size given in ₹ crore. */
+export const traded = (v) => (v == null ? '–' : v < 1 ? `₹${Math.round(v * 100)} lakh`
+  : `₹${v.toLocaleString('en-IN', { maximumFractionDigits: v < 10 ? 1 : 0 })} cr`);
+
 const empty = (v) => v == null || v === '' || Number.isNaN(v);
 
 /** Sortable table. columns: {key, label, title, value(row) = sort value, render(row), left, wrap}.
@@ -130,7 +134,7 @@ export function Bars({ rows, max = 100, format = (v) => Math.round(v), mark }) {
       {rows.map((r, i) => (
         <div className="bar-line" key={r.key ?? r.name + i} title={r.title}>
           <span className="bar-name">{r.name}</span>
-          <span className="bar-track"><span className={cx('bar-fill', r.dim && 'dim')} style={{ width: `${Math.max(1, (100 * r.value) / max)}%` }} />
+          <span className="bar-track"><span className={cx('bar-fill', r.dim && 'dim')} style={{ width: r.value > 0 ? `${Math.max(1, (100 * r.value) / max)}%` : 0 }} />
             {mark != null && <i style={{ left: `${(100 * mark) / max}%` }} />}</span>
           <span className="bar-value">{format(r.value)}</span>
           {r.note != null && <span className="bar-note">{r.note}</span>}
@@ -140,35 +144,46 @@ export function Bars({ rows, max = 100, format = (v) => Math.round(v), mark }) {
 }
 
 const RUNGS = ['WASHOUT', 'ATTEMPT', 'PROVE IT', 'CONFIRMED', 'MATURE BULL'];
-const PHASE_TEXT = {
-  WASHOUT: 'Most stocks are beaten down and the recovery has not started. Past big winners often began here.',
-  'EARLY BULL': 'The market is recovering from a washout. This is where the scans worked best.',
-  'BROAD BULL': 'Most stocks are already up. New signals had worse odds here.',
-  NEUTRAL: 'No recent washout. New signals had worse odds here.',
-};
-export const PHASE_TONE = { WASHOUT: 'amber', 'EARLY BULL': 'green', 'BROAD BULL': 'hi', NEUTRAL: 'grey' };
 const nice = (s) => s.charAt(0) + s.slice(1).toLowerCase();
+const SIGNAL = { 'NOT YET': ['grey', 'No start signal'], 'GET READY': ['amber', 'Get ready'], 'START CONFIRMED': ['green', 'Start confirmed'] };
+export const niceDate = (d) => (d ? new Date(`${d}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '–');
+const p1 = (v) => `${(100 * v).toFixed(1)}%`;
 
-/** Where the market is, and how large a new position the ladder allows there. */
-export function MarketBar({ phase, ladder, children }) {
+/** The one market status, the same on every page: breadth with its date, stock count and direction,
+ *  the level it gives a new position, and the start signal. `phase` is the scans' own buy filter. */
+export function MarketBar({ phase, ladder, link = true, children }) {
+  if (!ladder) return <div className="panel">No market reading yet. Run <code>python daily.py</code>.</div>;
+  const { start: st, change20_pp: ch, stocks } = ladder;
+  const [tone, label] = SIGNAL[st?.signal] || [];
   return (
     <div className="panel market-bar">
       <div className="market-main">
-        <div className="market-phase"><span className="label">Bull clock</span>
-          <Pill tone={PHASE_TONE[phase]}>{nice(phase || 'unknown')}</Pill>
-          <span className="small">{PHASE_TEXT[phase]}</span></div>
-        {ladder && <>
-          <ol className="ladder" aria-label="Market ladder">
-            {RUNGS.map((k) => (
-              <li key={k} className={ladder.state === k ? 'on' : ''} aria-current={ladder.state === k ? 'step' : undefined}>
-                <span className="rung">{nice(k)}</span>
-                <span className="rung-size">{ladder.sizes[k] > 0 ? `${sizeLabel(ladder.sizes[k])} size` : 'no new buys'}</span>
-              </li>))}
-          </ol>
-          <div className="small">{ladderLine(ladder)}{ladder.state === 'NEUTRAL' ? ' · off the ladder: no new positions' : ''}</div>
-        </>}
+        <div className="market-head"><b>{ladder.headline || nice(ladder.state)}</b>
+          {label && <Pill tone={tone}>{label}</Pill>}
+          {link && <a className="btn xs" href="#start">Track the start</a>}</div>
+        {ladder.breadth200 != null && <p className="market-now"><b>{p1(ladder.breadth200)}</b> of {stocks ? `${stocks.toLocaleString('en-IN')} ` : ''}NSE main-board
+          stocks closed above their 200-day average on {niceDate(ladder.as_of)}
+          {ch != null && <>, <span className={ch >= 0 ? 'pos' : 'neg'}>{Math.abs(ch).toFixed(1)} points {ch >= 0 ? 'higher' : 'lower'}</span> than 20 sessions earlier</>}.
+          {ladder.low != null && ` Low ${p1(ladder.low)} on ${niceDate(ladder.low_date)}`}{ladder.peak != null && `, best since then ${p1(ladder.peak)} on ${niceDate(ladder.peak_date)}`}.</p>}
+        <ol className="ladder" aria-label="Market level and the size of a new position there">
+          {RUNGS.map((k) => (
+            <li key={k} className={ladder.state === k ? 'on' : ''} aria-current={ladder.state === k ? 'step' : undefined}>
+              <span className="rung">{nice(k)}</span>
+              <span className="rung-size">{ladder.sizes[k] > 0 ? `${sizeLabel(ladder.sizes[k])} size` : 'no new buys'}</span>
+            </li>))}
+        </ol>
+        <div className="small">{st?.text}
+          {phase && !['WASHOUT', 'EARLY BULL'].includes(phase) && ' Most scans hold back new buys now: there was no washout in the last six months.'}</div>
       </div>
       {children}
     </div>
   );
+}
+
+/** Shown for a few sessions after breadth crosses a start line (market_ladder.start_status). */
+export function StartAlert({ ladder, onOpen }) {
+  const a = ladder?.start?.alert;
+  if (!a) return null;
+  return <div className={cx('alert', a.tone === 'good' && 'good')} role="status"><b>{a.text}</b>
+    {onOpen && <button type="button" className="btn xs" onClick={onOpen}>Open the tracker</button>}</div>;
 }

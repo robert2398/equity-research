@@ -45,7 +45,7 @@ export default function Evidence() {
       <PageHead title="Evidence" sub={`What the rules did on past data to ${d.as_of}. Bought at the next open, sold 50% below the highest close or after two years, costs included.`} />
       <div className="panel">
         <b>In short.</b> The leader score is good at keeping the stocks that go on to make 5x. It has not been shown to make a 20-stock book
-        earn more: it did better in 2020-24, but slightly worse over the full ten years and in 2025-26, the only period it was not built on.
+        earn more: it did better in 2020-24, but slightly worse over the full ten years and in 2025-26, the only period it was not built on. The must-buy label has its own record on the Must Buy page.
       </div>
 
       <Section title="Share of signals that reached 5x, 2016-24" note="Blue passes the leader score, grey does not.">

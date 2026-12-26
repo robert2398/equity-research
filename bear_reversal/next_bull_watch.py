@@ -203,7 +203,7 @@ def _decide(r: dict, size: dict | None) -> None:
     elif g == "X":
         action, why = "SKIP", "; ".join(r.get("vetoes") or []) or "hard veto"
     elif g == "B":
-        action, why = "WAIT", "the market clock is not in washout / early bull"
+        action, why = "WAIT", "the scan's market filter is off: no washout in the last six months"
     else:
         action, why = "WAIT", "not graded"
     r["action"], r["action_why"] = action, why
@@ -259,10 +259,16 @@ def run(max_names: int = 40) -> dict:
     try:                                              # market ladder: position size by rung, written
         import market_ladder                          # before the ledger so its view sees today's
         lcfg = market_ladder.config()
-        ladder = market_ladder.summary(market_ladder.frame(panel.breadth200, lcfg), lcfg)
+        ladder = market_ladder.summary(
+            market_ladder.frame(panel.breadth200, lcfg, panel.breadth_stocks), lcfg)
         market_ladder.write(ladder)
     except Exception as e:
         print(f"market ladder skipped: {type(e).__name__}: {e}")
+    try:                                              # bull-start tracker page and the Today alert
+        import bull_start
+        bull_start.write(panel)
+    except Exception as e:
+        print(f"bull-start tracker skipped: {type(e).__name__}: {e}")
 
     from leader_score import group_strength, refresh_labels
     above = _above_cap(feats)

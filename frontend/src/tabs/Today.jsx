@@ -1,10 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import {
-  ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine,
-} from 'recharts';
-import { fetchDataHealth, fetchIpoWatch, fetchLedger, fetchNextBullWatch, fmtNum, fmtPct } from '../api.js';
+import { fetchBullStart, fetchDataHealth, fetchIpoWatch, fetchLedger, fetchNextBullWatch, fmtNum, fmtPct } from '../api.js';
 import { DecideModal, STATUS_PILL, Stage, signed, sizeLabel } from '../components/LedgerDecide.jsx';
-import { Bars, DataTable, MarketBar, PageHead, Pill, Score, Section, Stat, Sym } from '../components/ui.jsx';
+import { mustColumns, sizeColumn } from '../components/MustBuy.jsx';
+import BreadthLine from '../components/BreadthLine.jsx';
+import { Bars, DataTable, MarketBar, PageHead, Pill, Score, Section, StartAlert, Stat, Sym } from '../components/ui.jsx';
 
 const SETUP = {
   main: (r) => `Next Bull ${r.grade || ''}`, sme: (r) => (r.migrant ? 'SME, moved up' : 'SME breakout'),
@@ -50,30 +49,6 @@ function nearNames(nb, ipo, sme) {
   return out.sort((a, b) => a.gap - b.gap);
 }
 
-function BreadthChart({ history }) {
-  if (!history?.dates?.length) return null;
-  const rows = history.dates.map((d, i) => ({ date: d, v: history.breadth200[i] * 100 }));
-  return (
-    <div className="market-chart">
-      <span className="label">Stocks above their 200-day average, 1 year</span>
-      <ResponsiveContainer width="100%" height={128}>
-        <LineChart data={rows} margin={{ top: 6, right: 8, left: -22, bottom: 0 }}>
-          <CartesianGrid stroke="#1f2733" vertical={false} />
-          <XAxis dataKey="date" tick={{ fill: '#939db0', fontSize: 11 }} minTickGap={70} tickLine={false} axisLine={{ stroke: '#2a3342' }}
-            tickFormatter={(d) => new Date(d).toLocaleDateString('en-GB', { month: 'short', year: '2-digit' })} />
-          <YAxis domain={[0, 100]} ticks={[0, 35, 70, 100]} tick={{ fill: '#939db0', fontSize: 11 }} tickLine={false} axisLine={false} />
-          <Tooltip contentStyle={{ background: '#1a202b', border: '1px solid #2c3646', borderRadius: 8, fontSize: 12 }}
-            formatter={(v) => [`${v.toFixed(0)}%`, 'above 200-day']} />
-          <ReferenceLine y={35} stroke="#8d6b2c" />
-          <ReferenceLine y={70} stroke="#2c6e4c" />
-          <Line dataKey="v" stroke="#4f8cff" dot={false} strokeWidth={2} isAnimationActive={false} />
-        </LineChart>
-      </ResponsiveContainer>
-      <div className="small">Under 35% is a washout. Over 70% is a mature bull market.</div>
-    </div>
-  );
-}
-
 export function HealthList({ health }) {
   return (
     <div className="panel health">
@@ -92,12 +67,14 @@ export default function Today({ bundle, onOpen, goTab }) {
   const [ipo, setIpo] = useState(null);
   const [ledger, setLedger] = useState(null);
   const [health, setHealth] = useState(null);
+  const [track, setTrack] = useState(null);
   const [edit, setEdit] = useState(null);
   useEffect(() => {
     fetchNextBullWatch().then(setNb).catch(() => {});
     fetchIpoWatch().then(setIpo);
     fetchLedger().then(setLedger);
     fetchDataHealth().then(setHealth);
+    fetchBullStart().then((d) => { if (!d.error) setTrack(d); });
   }, []);
   const sme = bundle?.candidates?.sme_momentum?.buy;
   const facts = useMemo(() => scanFacts(nb, ipo, sme), [nb, ipo, sme]);
@@ -107,7 +84,9 @@ export default function Today({ bundle, onOpen, goTab }) {
   if (ledger.error) return <div className="panel"><h1>Today</h1><p>{ledger.error}</p><p>Run <code>python daily.py</code> first.</p></div>;
 
   const rows = ledger.rows;
-  const fresh = rows.filter((r) => r.in_queue && r.status === 'NEW').sort((a, b) => a.priority - b.priority);
+  const must = rows.filter((r) => r.must_open).sort((a, b) => b.first_date.localeCompare(a.first_date));
+  const lastMust = rows.filter((r) => r.must_buy && !r.must_open).sort((a, b) => b.first_date.localeCompare(a.first_date))[0];
+  const fresh = rows.filter((r) => r.in_queue && r.status === 'NEW' && !r.must_open).sort((a, b) => a.priority - b.priority);
   const waiting = rows.filter((r) => ['WAIT', 'RESEARCHING'].includes(r.status));
   const held = rows.filter((r) => r.status === 'BOUGHT');
   const stops = held.filter((r) => r.position?.stop_hit);
@@ -172,7 +151,11 @@ export default function Today({ bundle, onOpen, goTab }) {
   return (
     <div>
       <PageHead title="Today" sub={`Everything the scans found at the close of ${ledger.as_of}, in buying order.`} />
-      <MarketBar phase={nb?.regime?.phase || ipo?.clock?.phase} ladder={ledger.ladder}><BreadthChart history={nb?.regime?.history} /></MarketBar>
+      <MarketBar phase={nb?.regime?.phase || ipo?.clock?.phase} ladder={ledger.ladder}>
+        {track && <div className="market-chart"><span className="label">Stocks above their 200-day average, 1 year</span>
+          <BreadthLine data={track} sessions={252} height={190} /></div>}
+      </MarketBar>
+      <StartAlert ladder={ledger.ladder} onOpen={() => goTab('start')} />
 
       {stops.length > 0 && <div className="alert bad"><b>Trailing stop hit:</b>
         {stops.map((r) => <button key={r.id} type="button" className="btn xs" onClick={() => setEdit(r)}>{r.symbol} (stop ₹{fmtNum(r.position.stop_price, 1)})</button>)}</div>}
@@ -181,12 +164,20 @@ export default function Today({ bundle, onOpen, goTab }) {
         <button type="button" className="btn xs" onClick={jump('data-health')}>See checks</button></div>}
 
       <div className="grid cards" style={{ marginTop: 12 }}>
+        <Stat label="Must buys" value={must.length} tone={must.length ? 'pos' : ''} note="open now, all scans" onClick={() => goTab('must')} />
         <Stat label="New signals" value={fresh.length} note="under 5 sessions old" onClick={jump('new-signals')} />
         <Stat label="Waiting on you" value={waiting.length} note="marked wait or researching" onClick={jump('waiting')} />
         <Stat label="Free slots" value={`${fmtNum(free, 2).replace(/\.?0+$/, '') || 0} of ${ledger.slots}`} note={`${held.length} stocks held`} onClick={jump('holdings')} />
         <Stat label="Stops hit" value={stops.length} tone={stops.length ? 'neg' : ''} note="50% below the highest close" />
         <Stat label="Nifty 500, 1 month" value={signed(n500.ret_1m, 1)} tone={n500.ret_1m >= 0 ? 'pos' : 'neg'} note={bundle && bundle.as_of < ledger.as_of ? `only to ${bundle.as_of}` : `3 months ${signed(n500.ret_3m, 1)}`} onClick={() => goTab('overview')} />
       </div>
+
+      <Section title="Must buy" note="The strongest signals of every scan. In the tests 16% reached 5x, against 6% of the other signals. 22% lost over 30%."
+        side={<button type="button" className="btn" onClick={() => goTab('must')}>Record and watchlist</button>}>
+        <DataTable rows={must} rowKey={(r) => r.id} onRow={setEdit} columns={mustColumns({ onOpen, onDecide: setEdit, more: [sizeColumn,
+          { key: 'why', label: 'Why', left: true, wrap: true, render: (r) => r.must_why }] })}
+          none={<><b>No must buy is open today.</b>{lastMust && ` The last one was ${lastMust.symbol} on ${lastMust.first_date} (${signed(lastMust.ret_since_signal)} since${lastMust.status === 'BOUGHT' ? ', you hold it' : ''}).`} About two come in an average month, and many months have none.</>} />
+      </Section>
 
       <Section id="new-signals" title="New signals" note={free <= 0
         ? 'All slots are in use. In the tests a new stock was only bought when a slot came free, so treat this as the waiting line.'

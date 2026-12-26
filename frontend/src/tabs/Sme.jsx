@@ -1,11 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { fetchLedger, fmtNum, fmtPct } from '../api.js';
-import { DecideModal, LedgerButton, SizePill, ledgerEpisode, signed } from '../components/LedgerDecide.jsx';
-import { DataTable, Fold, MarketBar, PageHead, Pill, Score, Section, Stat, Sym } from '../components/ui.jsx';
+import { DecideModal, LedgerButton, MustTag, SizePill, ledgerEpisode, signed } from '../components/LedgerDecide.jsx';
+import { DataTable, Fold, MarketBar, PageHead, Pill, Score, Section, Stat, Sym, traded } from '../components/ui.jsx';
 
 const TONE = { BUY: 'green', SECOND: 'hi', BREAKOUT: 'amber', FAILED: 'red', BASING: 'grey' };
 const NAME = { SECOND: 'second list', BASING: 'basing' };
-const traded = (v) => (v == null ? '–' : v < 1 ? `₹${Math.round(v * 100)} lakh` : `₹${fmtNum(v, 1)} cr`);
 
 /** SME board: breakouts to a 1-year high, stocks near one, and the strongest SMEs (sme_watch.py). */
 export default function Sme({ bundle, onOpen }) {
@@ -21,9 +20,13 @@ export default function Sme({ bundle, onOpen }) {
     <LedgerButton entry={ledgerEpisode(ledger, r.symbol, 'sme')} onClick={() => setDecide(ledgerEpisode(ledger, r.symbol, 'sme'))} /></span> };
   const stock = { key: 'sym', label: 'Stock', left: true, value: (r) => r.symbol, render: (r) => (
     <Sym symbol={r.symbol} sub={r.lane === 'M' ? 'moved to the main board' : null} onOpen={onOpen}>
+      {r.breakout_date && <MustTag r={ledgerEpisode(ledger, r.symbol, 'sme')} />}
+      {r.must_ready && <Pill tone="hi" title="a breakout here would be a must buy">if it breaks out: must buy</Pill>}
       {!!r.warnings?.length && <Pill tone="amber" title={r.warnings.join(' · ')}>{r.t2t ? 'T2T' : '!'}</Pill>}</Sym>) };
   const tv = { key: 'tv', label: 'Traded a day', title: 'median of 60 sessions: how much you can realistically buy', value: (r) => r.turnover_cr,
     render: (r) => <span className={r.turnover_cr < 0.1 ? 'neg' : ''}>{traded(r.turnover_cr)}</span> };
+  const size = { key: 'size', label: 'Company size', title: 'shares outstanding times the close; must buys are ₹150 crore or less', value: (r) => r.size_cr,
+    render: (r) => traded(r.size_cr) };
   const rs = { key: 'rs', label: 'Rank in SMEs', title: '6-month return rank among eligible SME stocks', value: (r) => r.rs_sme, render: (r) => (r.rs_sme != null ? Math.round(r.rs_sme) : '–') };
   const px = { key: 'px', label: 'Close ₹', value: (r) => r.close, render: (r) => fmtNum(r.close, 1) };
 
@@ -49,7 +52,7 @@ export default function Sme({ bundle, onOpen }) {
           { key: 'vs', label: 'From breakout', title: 'close against the breakout level; 10% below it the breakout has failed', value: (r) => r.vs_pivot,
             render: (r) => <span className={r.vs_pivot >= 0 ? 'pos' : 'neg'}>{signed(r.vs_pivot)}</span> },
           { key: 'v', label: 'Volume', title: 'breakout-day volume against its 50-day median (needs 2x)', value: (r) => r.vratio, render: (r) => `${r.vratio}x` },
-          tv,
+          size, tv,
           { key: 'p', label: 'Promoters', value: (r) => r.prom, render: (r) => (r.prom != null ? `${Math.round(r.prom)}%` : '–') },
           buy.signals.some((r) => r.why_not || r.status === 'SECOND') && { key: 'why', label: 'Why it is not a buy', left: true, wrap: true, render: (r) => r.why_not || (r.status === 'SECOND' ? 'second-list setup: for free slots only' : '') },
           act].filter(Boolean)} />
@@ -58,7 +61,7 @@ export default function Sme({ bundle, onOpen }) {
       <Section title="Close to a breakout" note="Listed over a year and just under the 1-year high. A close above it on 2x volume makes it a signal.">
         <DataTable rows={buy.basing} rowKey={(r) => r.symbol} onRow={open} limit={10} columns={[stock,
           { key: 'g', label: 'To go', value: (r) => -r.to_pivot, render: (r) => signed(r.to_pivot, 1) },
-          { key: 'pv', label: 'Breakout level ₹', value: (r) => r.pivot, render: (r) => fmtNum(r.pivot, 1) }, px, tv, rs]} />
+          { key: 'pv', label: 'Breakout level ₹', value: (r) => r.pivot, render: (r) => fmtNum(r.pivot, 1) }, px, size, tv, rs]} />
       </Section>
 
       <Section title="Strongest SMEs" note={`Research list, not buys. ${sm.eligible} eligible stocks.`}>

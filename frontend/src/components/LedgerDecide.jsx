@@ -15,26 +15,7 @@ const FRACTION = { 0.25: '¼', 0.5: '½', 0.75: '¾' };
 /** A position size as a share of a full position. */
 export const sizeLabel = (z) => (z == null ? '–' : z >= 1 ? 'full' : FRACTION[z] || `${Math.round(z * 100)}%`);
 
-const RUNG_PILL = { WASHOUT: 'amber', ATTEMPT: 'amber', 'PROVE IT': 'hi', CONFIRMED: 'green' };
 const ACTION_PILL = { PILOT: 'amber', ADD: 'hi', FULL: 'green', PROMOTED: 'green', 'TOP UP': 'green' };
-
-/** Today's market rung and the size it gives a buy signal. */
-export function LadderPill({ ladder }) {
-  if (!ladder) return null;
-  return <span className={`pill ${RUNG_PILL[ladder.state] || 'grey'}`} title={ladder.note}>
-    {ladder.state.toLowerCase()} · {ladder.size > 0 ? `${ladder.stage.toLowerCase()} ${sizeLabel(ladder.size)}` : 'no new positions'}</span>;
-}
-
-/** One line: where breadth is and what the next rung needs. */
-export function ladderLine(ladder) {
-  if (!ladder || ladder.breadth200 == null) return '';
-  const pct = (v) => `${Math.round(v * 100)}%`;
-  const parts = [`${pct(ladder.breadth200)} of stocks above their 200-DMA`];
-  if (ladder.low != null && ladder.low_date) parts.push(`${Math.round(ladder.window / 21)}-month low ${pct(ladder.low)} on ${ladder.low_date}`);
-  if (ladder.next) parts.push(`${ladder.next.state.toLowerCase()} needs ${pct(ladder.next.needs)} (${ladder.next.gap_pp > 0 ? '+' : ''}${ladder.next.gap_pp} points)`);
-  if (ladder.confirmed_on) parts.push(`confirmed since ${ladder.confirmed_on}`);
-  return parts.join(' · ');
-}
 
 /** The size a scan gives one of today's buy signals (Next Bull grade A / A+, SME BUY). */
 export function SizePill({ r }) {
@@ -67,7 +48,7 @@ export function Stage({ r }) {
 export function LedgerGrade({ r }) {
   if (!r.grade) return null;
   const tip = [
-    `grade ${r.grade} on ${r.grade_date} (bull clock ${r.grade_clock})`,
+    `grade ${r.grade} on ${r.grade_date} (market filter ${(r.grade_clock || 'unknown').toLowerCase()})`,
     r.vetoes?.length ? `vetoes: ${r.vetoes.join(', ')}` : 'no veto',
     r.boosters?.length ? `boosters: ${r.boosters.join(', ')}` : null,
     r.has_fund ? null : 'no fundamentals on file — the fundamental vetoes could not be checked',
@@ -75,9 +56,15 @@ export function LedgerGrade({ r }) {
   return <span className={`pill ${GRADE_PILL[r.grade] || 'grey'}`} title={tip}>{r.grade}{!r.has_fund && '?'}</span>;
 }
 
+/** The label above every scan (must_buy.py), fixed on the signal day. */
+export function MustTag({ r }) {
+  return r?.must_buy && r.grade !== 'X' ? <span className="pill must" title={`Must buy on ${r.first_date}: ${r.must_why}`}>Must buy</span> : null;
+}
+
 export function Tags({ r }) {
   return (
     <>
+      <MustTag r={r} />{' '}
       {r.board === 'bear' && <span className="pill hi" title={`Candidates actionable breakout · ${(r.setups || []).join('+')} · core score ${r.core_score ?? '–'}/85`}>Bear reversal</span>}{' '}
       {r.sme &&<span className="pill amber" title="SME board — breakout buy signal (sme_bull_lab.py); trades in lots, exits can be slow">SME</span>}{' '}
       {r.board === 'ipo' && (

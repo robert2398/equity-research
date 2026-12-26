@@ -100,7 +100,8 @@ def build_report(market: dict, scan: dict, transitions: list[dict], new_today: l
     L += [
         "", f"- %above MA20: **{last['pct_above_ma20']:.0f}%** ({row['chg_ma20_5s']:+.1f}pp over 5 sessions) "
         f"· %above MA50: **{last['pct_above_ma50']:.0f}%** ({row['chg_ma50_20s']:+.1f}pp over 20 sessions) "
-        f"· %above MA200: **{last['pct_above_ma200']:.0f}%**",
+        f"· %above MA200: **{last['pct_above_ma200']:.0f}%** (these are the {last['universe_size']:.0f} larger "
+        "stocks this scan covers, not the whole market; the market number is on the Bull Start page)",
         f"- Net advances today: {last['advancers']:.0f} adv / {last['decliners']:.0f} dec "
         f"(normalized {last['net_advance_norm']:+.2f}, EMA5 {last['na_ema_fast']:+.2f} vs EMA20 {last['na_ema_slow']:+.2f})",
         f"- New 52-week lows: {last['pct_new_low_252']:.1f}% · new highs: {last['pct_new_high_252']:.1f}% "

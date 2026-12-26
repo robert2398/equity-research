@@ -90,6 +90,7 @@ export default function Replay({ onOpen }) {
           {(week.market.evidence || []).slice(0, 4).map((e, i) => <div key={i} className="small">• {e}</div>)}
 
           <h2>Breadth as of {week.date}</h2>
+          <div className="small" style={{ marginBottom: 8 }}>Measured on the larger stocks this replay covers, so it differs from the market number on the Bull Start page.</div>
           <BreadthPanels breadth={week.breadth} compact />
 
           <h2>Bear-reversal candidates (with forward outcome)</h2>

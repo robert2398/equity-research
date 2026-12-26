@@ -78,6 +78,35 @@ def test_ordinary_days_and_other_keys_are_untouched():
     assert adj.loc["B"].tolist() == [100.0, 100.0]      # B's 1:2 split adjusts only B
 
 
+def _market(n=60, moved=1.0):
+    """n stocks over 3 sessions. NSE's previous close on the last day is `moved` times the last close
+    on file, which is what a session we never downloaded looks like."""
+    rows = []
+    for k in range(n):
+        c = 100.0 + k
+        rows += [["2026-11-05", f"S{k}", c, c], ["2026-11-06", f"S{k}", c, c],
+                 ["2026-11-09", f"S{k}", c * 1.03, c * (moved if k % 10 else 1.0)]]
+    return _raw(rows)
+
+
+def test_a_missing_session_is_not_a_split_in_every_stock():
+    df = _market(moved=1.02)
+    assert list(pit.missing_session_days(df)) == [pd.Timestamp("2026-11-09")]
+    adj = pit.back_adjust(df)
+    assert np.allclose(adj["close"], df.sort_values(["key", "date"])["close"])     # no price is rescaled
+    assert not len(pit.missing_session_days(_market(moved=1.0)))
+    assert not len(pit.missing_session_days(_market(n=20, moved=1.02)))            # too few stocks to judge
+
+
+def test_a_real_split_after_a_missing_session_is_still_adjusted():
+    df = _market(moved=1.02)
+    row = (df["key"] == "S1") & (df["date"] == "2026-11-09")
+    df.loc[row, ["open", "close", "prevclose"]] = [50.4, 51.0, 51.5]               # 1:2 split of a 101 stock
+    adj = pit.back_adjust(df).set_index(["key", "date"])["close"]
+    assert np.allclose(adj.loc["S1"], [50.5, 50.5, 51.0])
+    assert np.allclose(adj.loc["S2"], [102.0, 102.0, 102.0 * 1.03])
+
+
 def test_membership_uses_only_past_data_and_starts_next_session():
     idx = pd.bdate_range("2020-01-01", "2021-06-30")
     rng = np.random.default_rng(0)

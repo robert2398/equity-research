@@ -20,6 +20,9 @@ Serves:
   /api/ipo-watch          -> IPO scanner: first-year IPOs, bases, buy signals (ipo_watch.py)
   /api/data-health        -> how fresh and complete each data source is (data_health.py)
   /api/leader-lab         -> the tests behind the rules (leader_lab.py)
+  /api/must-buy-lab       -> the must-buy label's record (must_buy_lab.py)
+  /api/bull-start         -> breadth since 2015 and every past start signal (bull_start.py)
+  /api/bull-start-old     -> the same rule on 2000-2014 (bull_start_old.py)
   /api/ledger             -> signal ledger: episodes + your decisions (signal_ledger.py)
   POST /api/ledger/<ID>   -> save your decision on one episode (JSON body: status, comment,
                              buy_date, buy_price, exit_date, exit_price)
@@ -468,7 +471,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, p.read_bytes(), "application/json") if p.exists() \
                 else self._json({"error": "no IPO watch — run python bear_reversal/ipo_watch.py"}, 404)
             return
-        if path in ("/api/data-health", "/api/leader-lab"):   # data_health.py / leader_lab.py
+        if path in ("/api/data-health", "/api/leader-lab", "/api/must-buy-lab", "/api/bull-start", "/api/bull-start-old"):   # the .py of the same name
             p = UI_DATA / f"{path.rsplit('/', 1)[1].replace('-', '_')}.json"
             self._send(200, p.read_bytes(), "application/json") if p.exists() \
                 else self._json({"error": f"{p.name} is missing: run python bear_reversal/{p.stem}.py"}, 404)

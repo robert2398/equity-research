@@ -154,9 +154,7 @@ export default function BreadthHistory({ data }) {
       </div>
       <div className="small breadth-footnote">
         DMA = day moving average. Each stock counts equally.{' '}
-        {data?.is_fallback
-          ? 'Saved-cohort percentages use the scanner’s common traded-stock denominator; separate eligible counts are unavailable. '
-          : 'Percentages use stocks with enough history; hover a reading to see its eligible count. '}
+        Percentages use stocks with enough history; hover a reading to see its eligible count.
         Weekly closes use the last available session of each week.
       </div>
       {!!definitions.length && <details className="small breadth-footnote">

@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   fetchNextBullWatch, fetchDossier, fetchLedger, requestAiNote, requestAiBrief, fmtPct, fmtNum,
 } from '../api.js';
-import { DecideModal, LedgerButton, SizePill, ledgerEpisode, sizeLabel } from '../components/LedgerDecide.jsx';
+import { DecideModal, LedgerButton, MustTag, SizePill, ledgerEpisode, sizeLabel } from '../components/LedgerDecide.jsx';
 import { DataTable, Fold, MarketBar, PageHead, Pill, Score, Section, Stat, Sym } from '../components/ui.jsx';
 
 const RISK_PILL = { high: 'red', medium: 'amber', low: 'green' };
@@ -287,7 +287,7 @@ export function DossierModal({ symbol, onClose, onOpenChart }) {
                 : <span className="pill amber">WARMING · watch only</span>)}
             </div>
             <div className="subtitle">
-              {fx ? `screen date ${fx.screen_date} · bull clock ${d.regime.phase} · built from price/volume data, no AI`
+              {fx ? `screen date ${fx.screen_date} · market filter ${d.regime.phase.toLowerCase()} · built from price/volume data, no AI`
                 : 'loading…'}
             </div>
           </div>
@@ -423,6 +423,7 @@ function columnsFor({ kind, onOpen, aiMeta, notes, busy, onAi, onDossier, ledger
     { key: 'sym', label: 'Stock', left: true, value: (r) => r.symbol, render: (r) => (
       <Sym symbol={r.symbol} sub={r.broad_industry} onOpen={onOpen}
         title={r.mcap_cr != null ? `${r.broad_industry || ''}: market cap ₹${Math.round(r.mcap_cr).toLocaleString('en-IN')} cr, ${fmtPct(r.dd3y, 0)} from the 3-year high` : undefined}>
+        {isSignal && ledgerOf && <MustTag r={ledgerOf(r.symbol)} />}
         {isSignal && r.days_on <= FRESH_DAYS && <Pill tone="green" title="fired in the last 3 sessions">new</Pill>}
         {r.small && <Pill title="market cap up to ₹1,000 cr">small</Pill>}
         {!!r.warnings?.length && <Pill tone="amber" title={r.warnings.join(' · ')}>!</Pill>}</Sym>) },

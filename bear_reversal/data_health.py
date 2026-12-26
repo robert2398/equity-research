@@ -45,6 +45,18 @@ def missing_isin_sessions() -> list[date]:
     return sorted(x.date() for x in d if x > first and f"{x:%Y%m%d}" not in have)
 
 
+def missing_sessions() -> list[pd.Timestamp]:
+    """Recent sessions that follow a trading day we have no prices for."""
+    from scanner.data.pit import missing_session_days
+    _, panel, _ = _paths()
+    p = pd.read_parquet(panel, columns=["date", "symbol", "series", "prev_close", "close"])
+    p = p[(p["date"] > p["date"].max() - pd.Timedelta(days=LOOKBACK_DAYS))
+          & p["series"].isin({"EQ", "BE", "BZ", "BT", "SM", "ST"})]
+    return list(missing_session_days(pd.DataFrame({
+        "key": p["symbol"] + "/" + p["series"], "date": p["date"],
+        "prevclose": p["prev_close"], "close": p["close"]})))
+
+
 def sync() -> dict:
     """Download missing ISIN files (one small file a session) and recent corporate actions."""
     from scanner.data.bhavcopy import sync_bhavcopies
@@ -78,6 +90,13 @@ def report() -> dict:
     age = (pd.Timestamp.today().normalize() - last).days
     checks.append(_check("Prices", age <= 5, f"last session {last:%d %b %Y}, {close.iloc[-1].notna().sum():,} stocks traded",
                          "run python daily.py"))
+    hole = missing_sessions()
+    checks.append(_check(
+        "Missing sessions", not hole,
+        "every trading day of the last year is on file" if not hole else
+        "a trading day is missing just before " + ", ".join(f"{d:%d %b %Y}" for d in hole)
+        + "; that day's price moves are lost, so breadth and breakouts can be slightly off",
+        "run python daily.py"))
     try:
         kite = kite_last()
     except Exception:

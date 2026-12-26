@@ -1,11 +1,14 @@
-import React from 'react';
-import { fmtPct } from '../api.js';
+import React, { useEffect, useState } from 'react';
+import { fetchBullStart, fmtPct } from '../api.js';
+import { MarketBar } from '../components/ui.jsx';
 
 const VERDICT_CLASS = (v) =>
   v === 'IMPROVING' || v === 'CONFIRMED' ? v : v === 'WEAK_OR_MIXED' ? 'WEAK_OR_MIXED' : 'DETERIORATING';
 
 export default function Overview({ bundle, onOpen, goTab }) {
   const m = bundle.market;
+  const [track, setTrack] = useState(null);
+  useEffect(() => { fetchBullStart().then(setTrack); }, []);
   const cand = bundle.candidates || {};
   const setups = bundle.scanner_setups || [];
   const n = bundle.n500 || {};
@@ -16,8 +19,12 @@ export default function Overview({ bundle, onOpen, goTab }) {
         generated {new Date(bundle.generated_utc).toLocaleString()} · universe {bundle.universe_size} stocks
       </div>
 
+      {track?.status && <MarketBar ladder={track.status} />}
+
+      <h2>Bear reversal scan</h2>
+      <div className="small" style={{ marginBottom: 8 }}>Its own entry rule, measured on the {bundle.universe_size} larger stocks it covers, to {bundle.as_of}. It is not the market status above.</div>
       <div className={`banner ${VERDICT_CLASS(m.verdict)}`}>
-        Breadth: {m.verdict === 'WEAK_OR_MIXED' ? 'FLAT / MIXED' : m.verdict}
+        Short-term trend: {m.verdict === 'WEAK_OR_MIXED' ? 'FLAT / MIXED' : m.verdict}
         {'  ·  '}entries {m.entries_enabled ? 'ENABLED' : 'WATCH-ONLY'}
         {m.exposure_cap ? ` (cap ${(m.exposure_cap * 100).toFixed(0)}%)` : ''}
       </div>

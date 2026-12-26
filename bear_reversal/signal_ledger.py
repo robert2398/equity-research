@@ -5,6 +5,9 @@ Why: the daily signal list flickers (median streak 3 sessions, 68% of names come
 not the day. An episode starts on the first signal after 60 quiet sessions and stays LIVE
 for 60 sessions after its last signal.
 
+Must buys (must_buy.py) come first: the few signals with the best odds of a 5x, from any scan. The
+label is fixed on the signal day and the episode stays queued for 20 sessions instead of 5.
+
 Queue: new P1-P5 episodes and BR actionable breakouts aged 0-4 trading sessions, plus all
 WAIT / RESEARCHING decisions until resolved, regardless of age or scanner eligibility. Most recently
 commented first, then priority: P1 IPO A, P2 grade A+, P3 grade A, P4 SME BUY, P5 IPO B. The "2nd" list (hot SME listing, later SME base, SME that just moved to the main board) is
@@ -81,6 +84,7 @@ STATUSES = ("NEW", "RESEARCHING", "WAIT", "BOUGHT", "PASSED", "EXITED")
 PENDING = ("RESEARCHING", "WAIT")
 OPEN = ("NEW", *PENDING)
 QUEUE_MAX_PRIORITY = 5
+MUST_PRIORITY = 0       # must_buy.py: above every scan, second-list setups included
 QUEUE_SIGNAL_AGE = 5   # first signal today is age 0; ages 0-4 qualify
 # Cross-scan priority (docs/SCAN_AUDIT_2026-12-26.md). Next Bull names pass on the leader score
 # (leader_score.py), which replaced the V2 quality gate: the stocks the quality gate had blocked and
@@ -197,6 +201,36 @@ def _episodes(s, rs, c, c_raw, mcap, dates, cols, syms, i, board, small_cap) -> 
     return eps, first
 
 
+def keep_decided(path: Path, eps: list[dict], first: int, dates, prices) -> tuple[list[dict], int]:
+    """Signals you decided or commented on stay in the ledger even when today's prices no longer
+    show them: a corrected price can move a breakout by a day or remove it, and your holding must
+    not vanish with it. They come from the previous market file, with fresh closes, and are never
+    a new buy. `dates` = every session, `first` = the one the starts of `eps` count from,
+    prices(ep, b0) = (closes, quoted closes) from session b0 on, or None."""
+    decided, have = set(_load_user()["entries"]), {e["id"] for e in eps}
+    previous = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    i, kept = len(dates) - 1, []
+    for old in previous.get("episodes", []):
+        b0 = int(dates.searchsorted(np.datetime64(old["first_date"])))
+        if old["id"] not in decided or old["id"] in have or b0 > i:
+            continue
+        got = prices(old, b0)
+        if got is None:
+            continue
+        age = i - int(dates.searchsorted(np.datetime64(old["last_on"])))
+        kept.append(dict(old, start=b0, queue_current=False, on_list_today=False,
+                         sessions_since_last=int(age), live=bool(age <= LIVE),
+                         close=[_r(x) for x in got[0]], raw=[_r(x) for x in got[1]]))
+    if not kept:
+        return eps, first
+    new_first = min([first] * bool(eps) + [e["start"] for e in kept])
+    for e in eps:
+        e["start"] += first - new_first
+    for e in kept:
+        e["start"] -= new_first
+    return eps + kept, new_first
+
+
 def _write(path: Path, out: dict) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
@@ -213,14 +247,15 @@ def _grade_episodes(panel, eps: list[dict], first: int, i: int) -> None:
     from leader_score import group_strength, labels, leader_note, score_leader
     from nextbull_lab import fund_features, grade
     lab = labels()
-    at = {e["id"]: i if e["on_list_today"] else e["start"] + first for e in eps}
+    day0 = {e["id"]: e["start"] + first for e in eps}
+    at = {e["id"]: i if e["on_list_today"] else day0[e["id"]] for e in eps}
     parts = []
-    for k in sorted(set(at.values())):
-        mine = [e for e in eps if at[e["id"]] == k]
+    for k in sorted({*at.values(), *day0.values()}):
+        mine = [e for e in eps if k in (at[e["id"]], day0[e["id"]])]
         f = panel.features_at(k)
         f = f.join(group_strength(f, lab)).reindex([e["key"] for e in mine])
         f["symbol"] = [e["symbol"] for e in mine]
-        parts.append(f.assign(id=[e["id"] for e in mine], date=panel.dates[k],
+        parts.append(f.assign(id=[e["id"] for e in mine], session=k, date=panel.dates[k],
                               clock=panel.regime_at(k)["phase"]).reset_index(drop=True))
     if not parts:
         return
@@ -231,6 +266,11 @@ def _grade_episodes(panel, eps: list[dict], first: int, i: int) -> None:
     notes = [leader_note(r) for r in F.to_dict("records")]
     by = {e["id"]: e for e in eps}
     for r, g, q, s, note in zip(F.itertuples(), G.itertuples(), Q, S, notes):
+        if r.session == day0[r.id]:                   # must_buy.py judges the signal day
+            by[r.id].update(first_grade=g.grade, first_leader=_r(s, 1),
+                            traded_cr=_r(getattr(r, "turnover_cr", np.nan)))
+        if r.session != at[r.id]:
+            continue
         by[r.id].update(grade=g.grade, vetoes=g.vetoes, boosters=g.boosters,
                         quality_score=_r(q, 1), leader_score=_r(s, 1), leader_note=note,
                         industry=r.broad_industry if isinstance(r.broad_industry, str) else None,
@@ -250,6 +290,13 @@ def write_market(panel, i: int | None = None) -> Path:
         _grade_episodes(panel, eps, first, i)
     except Exception as e:                            # ungraded episodes queue as P5, never lost
         print(f"ledger grades skipped: {type(e).__name__}: {e}")
+
+    def prices(old, b0):
+        if old["key"] not in panel.close.columns:
+            return None
+        j = panel.close.columns.get_loc(old["key"])
+        return panel.c[b0:i + 1, j], panel.c_raw[b0:i + 1, j]
+    eps, first = keep_decided(MARKET, eps, first, panel.dates[:i + 1], prices)
     return _write(MARKET, {
         "as_of": str(panel.dates[i].date()),
         "dates": [str(d.date()) for d in panel.dates[first:i + 1]],
@@ -282,12 +329,19 @@ def _sme_breakout_episodes(w: dict, clk=None) -> tuple[list[dict], int]:
     Only the latest breakout can be on today's list, matching sme_watch.buys. Earlier
     breakouts and legacy episodes with decisions retain their prices and user state.
     """
+    from must_buy import fact, small_facts
     from sme_watch import BUY_CLOCK, FRESH, PROM_MIN, SLIP_MAX, bull_clock, buy_features, score_breakouts
     f = buy_features(w)
     dates, cols = w["close"].index, w["close"].columns
     i = len(dates) - 1
     good = (bull_clock() if clk is None else clk).reindex(dates).ffill().isin(BUY_CLOCK).to_numpy()
     bo = (f["breakout"] | f["migrant"]).to_numpy()
+    signals = f["breakout"].to_numpy() & good[:, None]
+    try:
+        facts = small_facts(w)
+    except Exception as e:                            # no share counts: listed, but never a must buy
+        facts = None
+        print(f"  company sizes skipped: {type(e).__name__}: {e}")
     user_ids = set(_load_user()["entries"])
     eps = []
     score_rows = []
@@ -319,7 +373,11 @@ def _sme_breakout_episodes(w: dict, clk=None) -> tuple[list[dict], int]:
                 "vs_pivot": _r(vs_pivot, 4), "failed": bool(vs_pivot < -SLIP_MAX),
                 "first_date": str(dates[b0].date()), "first_price": _r(f["raw"].iat[b0, j]),
                 "first_mcap": None, "first_tier_a": False, "first_small": False,
-                "tier_a_now": False, "small_now": False, "mcap_now": None,
+                "tier_a_now": False, "small_now": False,
+                "mcap_now": _r(fact(facts, "size_cr", dates[i], sym), 0),
+                "size_cr": _r(fact(facts, "size_cr", dates[b0], sym), 1),
+                "traded_cr": fact(facts, "traded_cr", dates[b0], sym),
+                "repeat_signal": bool(signals[max(0, b0 - QUIET):b0, j].any()),
                 "last_on": str(dates[last].date()), "sessions_on": int(active.sum()),
                 "streaks": 1 + int((np.diff(active.astype(int)) == 1).sum()),
                 "on_list_today": on_today, "queue_current": on_today,
@@ -338,26 +396,17 @@ def _sme_breakout_episodes(w: dict, clk=None) -> tuple[list[dict], int]:
             if sr.get("prom") is not None and sr["prom"] < PROM_MIN:
                 ep["queue_current"] = False
                 ep["on_list_today"] = False
-    # Retain any old grouped episode that already carries a decision or comment.
-    current_ids = {e["id"] for e in eps}
-    previous = json.loads(SME_MARKET.read_text(encoding="utf-8")) if SME_MARKET.exists() else {}
-    for old in previous.get("episodes", []):
-        if old["id"] not in user_ids or old["id"] in current_ids or old["symbol"] not in cols:
-            continue
-        b0 = int(dates.searchsorted(old["first_date"]))
-        if b0 > i:
-            continue
-        j = cols.get_loc(old["symbol"])
-        age = i - int(dates.searchsorted(old["last_on"]))
-        ep = dict(old, start=b0, queue_current=False, on_list_today=False,
-                  sessions_since_last=int(age), live=bool(age <= LIVE),
-                  close=[_r(x) for x in w["close"].iloc[b0:, j]],
-                  raw=[_r(x) for x in f["raw"].iloc[b0:, j]])
-        eps.append(ep)
+                ep["low_promoter"] = True
     first = min((e["start"] for e in eps), default=i)
     for ep in eps:
         ep["start"] -= first
-    return eps, first
+
+    def prices(old, b0):
+        if old["symbol"] not in cols:
+            return None
+        j = cols.get_loc(old["symbol"])
+        return w["close"].iloc[b0:, j], f["raw"].iloc[b0:, j]
+    return keep_decided(SME_MARKET, eps, first, dates, prices)
 
 
 def held_ids(board: str) -> set[str]:
@@ -720,6 +769,8 @@ def view() -> dict:
     m = markets[0]
     u = _load_user()
     lad = _load_ladder()
+    from market_ladder import states_since
+    from must_buy import OPEN_SESSIONS, RULE as MUST_RULE, label as must_label
     # Count the source scanner's sessions; use newer market sessions to age stale snapshots.
     session_dates = sorted({d for mk in markets for d in mk["dates"]})
     rows = []
@@ -735,18 +786,29 @@ def view() -> dict:
             sm = ep["small_now"] if ep["on_list_today"] else ep["first_small"]
             close = [x for x in ep["close"] if x is not None]
             row = {k: v for k, v in ep.items() if k not in ("close", "raw", "start")}
-            pri = _priority(ep)
+            rung = (states_since(lad, ep["first_date"]) if lad else [])[:1]
+            must = must_label(ep, rung[0] if rung else None)
+            # grade X is never a buy, also when a must buy turns X while it is on the list
+            top = must["must_buy"] and ep.get("grade") != "X"
+            pri = MUST_PRIORITY if top else _priority(ep)
             age = len(source_sessions) - bisect_right(source_sessions, ep["first_date"])
             fresh = 0 <= age < QUEUE_SIGNAL_AGE and ep["first_date"] <= source_sessions[-1]
             # A deliberate follow-up stays queued until the user resolves it, even after
             # the signal ages, drops off its scanner, or no longer passes the grade filter.
             in_queue = status in PENDING or (
                 shown == "NEW" and pri <= QUEUE_MAX_PRIORITY and fresh and ep.get("queue_current", True))
+            # a must buy waits longer: bought up to 20 sessions late they did as well (must_buy_lab.py)
+            must_open = bool(top and 0 <= age <= OPEN_SESSIONS and not ep.get("failed")
+                             and shown in OPEN)
+            in_queue = in_queue or (must_open and shown == "NEW")
             comments = _comments(ue)
+            row.update(**must, must_open=must_open, rung_first=rung[0] if rung else None,
+                       best_since_signal=_r(max(close) / close[0] - 1, 4) if close else None)
             row.update(board=board, sme=board == "sme", status=status, shown_status=shown,
                        source_label={"main": "Next Bull", "sme": "SME buy", "ipo": "IPO", "bear": "Bear reversal"}[board],
-                       priority_label="BR" if board == "bear" else "2nd" if _second_list(ep) else f"P{pri}",
-                       second_list=_second_list(ep),
+                       priority_label="Must" if top else "BR" if board == "bear"
+                       else "2nd" if _second_list(ep) else f"P{pri}",
+                       second_list=_second_list(ep) and not must["must_buy"],
                        note=ue.get("note", ""),
                        comments=comments, note_updated_at=ue.get("note_updated_at"),
                        first_signal_age_sessions=age, in_queue=in_queue,
@@ -777,7 +839,7 @@ def view() -> dict:
     # a pilot or half position takes that share of a slot
     used_size = round(sum(r["size_held"] or 1.0 for r in holdings), 2)
     rules = dict(m.get("rules") or {"quiet": QUIET, "live": LIVE, "trail": TRAIL})
-    rules.update(sme=SME_RULE, migrant=MIGRANT_RULE, ipo=IPO_RULE, bear=BEAR_RULE,
+    rules.update(must=MUST_RULE, sme=SME_RULE, migrant=MIGRANT_RULE, ipo=IPO_RULE, bear=BEAR_RULE,
                  queue_max_priority=QUEUE_MAX_PRIORITY, queue_signal_age=QUEUE_SIGNAL_AGE,
                  priority={str(k): {"group": g, "evidence": h} for k, (g, h) in PRIORITY.items()})
     as_of = {x["board"]: x["as_of"] for x in markets}
@@ -788,6 +850,7 @@ def view() -> dict:
             "used_size": used_size, "free_size": round(max(0.0, slots - used_size), 2),
             "ladder": None if lad is None else {k: v for k, v in lad.items() if k != "history"},
             "counts": {"queue": len(queue), "holdings": len(holdings),
+                       "must": sum(1 for r in rows if r["must_open"]),
                        "topup": sum(1 for r in rows if r["in_topup"]),
                        "queue_by_source": {board: sum(r["board"] == board for r in queue)
                                            for board in ("main", "sme", "ipo", "bear")},

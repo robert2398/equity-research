@@ -13,6 +13,8 @@ import numpy as np
 import pandas as pd
 import yaml
 
+from market_ladder import above_200dma
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 OUTPUT = HERE / "ui_data" / "breadth_history.json"
@@ -54,7 +56,7 @@ New highs/lows compare with the *prior* 252 observations, excluding ties.
         if s.empty:
             continue
         pos = c.index.get_indexer(s.index)
-        for n in above:
+        for n in (20, 50):
             mean = s.rolling(n, min_periods=n).mean()
             eligible = mean.notna().to_numpy()
             valid[n][pos] += eligible
@@ -67,6 +69,9 @@ New highs/lows compare with the *prior* 252 observations, excluding ties.
         lows[pos] += s.lt(low).to_numpy()
         advances[pos] += s.gt(previous).to_numpy()
         declines[pos] += s.lt(previous).to_numpy()
+    # the 200-day number is the one every page and scan shows
+    a200, n200 = above_200dma(c.where(np.isfinite(c) & (c > 0)))
+    above[200], valid[200] = a200.to_numpy(), n200.to_numpy()
     out = pd.DataFrame(index=c.index)
     for n in above:
         out[f"ma{n}"] = _percent(above[n], valid[n])
@@ -195,8 +200,9 @@ def calculate_history(close: pd.DataFrame, n500_close: pd.Series | None = None,
             "definitions": {
                 "universe": "Mapped NSE corporate-stock histories; traded on the date and enough history for each indicator. "
                             "Includes illiquid stocks. This is not official Nifty 500 constituent breadth.",
-                "moving_averages": "Percentage above each stock's full last 20, 50 or 200 recorded trading closes; "
-                                   "the denominator excludes stocks without enough history.",
+                "moving_averages": "Percentage above each stock's own average close. The 200-day average needs at least "
+                                   "160 traded days in the last 200 sessions, as in the scans; the 20- and 50-day "
+                                   "averages need every one of the last 20 or 50 recorded closes.",
                 "new_lows": "Closing price strictly below the previous 252 recorded closes; ties excluded. "
                             "Intraday 52-week lows may differ.",
                 "new_highs": "Closing price strictly above the previous 252 recorded closes; ties excluded.",

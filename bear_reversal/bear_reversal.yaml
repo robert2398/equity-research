@@ -129,6 +129,7 @@ ladder:                        # market ladder (market_ladder.py, docs/SCAN_AUDI
   prove_it: 0.45               # PROVE IT = 45-60% (the 2025 and 2026 rallies stalled at 53-54%)
   confirmed: 0.60              # CONFIRMED = 60%+ (never reached in 2018, 2019, 2025, 2026)
   mature: 0.70                 # MATURE BULL = 70%+ with no washout in the window: no new positions
+  hold: 5                      # start signal: sessions in a row at 45% (get ready) / 60% (confirmed)
   size:                        # fraction of a full position; UNTESTED defaults, tune to taste
     washout: 0.25              # pilot
     attempt: 0.25              # pilot
