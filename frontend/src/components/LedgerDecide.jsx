@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { saveLedgerEntry, fmtPct, fmtNum } from '../api.js';
+import { isSkip, scanName, skipReasons } from '../chart/known.js';
 
 // shared by Signal Ledger and Next Bull Watch: tags + the decide pop-up for one episode
 export const STATUS_PILL = {
@@ -44,8 +45,9 @@ export function Stage({ r }) {
   return <span className={`pill ${ACTION_PILL[a] || 'grey'}`} title={tip}>{text}</span>;
 }
 
-/** Next Bull grade of a main-board episode (signal_ledger._grade_episodes): sets its priority. */
+/** Skip, or the Next Bull grade of a main-board episode (signal_ledger._grade_episodes): sets its priority. */
 export function LedgerGrade({ r }) {
+  if (isSkip(r)) return <span className="pill red" title={`Listed, but kept out of the buying queue: ${skipReasons(r).join('; ')}`}>Skip</span>;
   if (!r.grade) return null;
   const tip = [
     `grade ${r.grade} on ${r.grade_date} (market filter ${(r.grade_clock || 'unknown').toLowerCase()})`,
@@ -58,13 +60,14 @@ export function LedgerGrade({ r }) {
 
 /** The label above every scan (must_buy.py), fixed on the signal day. */
 export function MustTag({ r }) {
-  return r?.must_buy && r.grade !== 'X' ? <span className="pill must" title={`Must buy on ${r.first_date}: ${r.must_why}`}>Must buy</span> : null;
+  return r?.must_buy && !isSkip(r) ? <span className="pill must" title={`Must buy on ${r.first_date}: ${r.must_why}`}>Must buy</span> : null;
 }
 
 export function Tags({ r }) {
   return (
     <>
       <MustTag r={r} />{' '}
+      {r.above_200 && <span className="pill" title="Met every must-buy rule on the day it fired, at a share price above ₹200. Has its own group on the Must Buy page and is never queued.">Above ₹200</span>}{' '}
       {r.board === 'bear' && <span className="pill hi" title={`Candidates actionable breakout · ${(r.setups || []).join('+')} · core score ${r.core_score ?? '–'}/85`}>Bear reversal</span>}{' '}
       {r.sme &&<span className="pill amber" title="SME board — breakout buy signal (sme_bull_lab.py); trades in lots, exits can be slow">SME</span>}{' '}
       {r.board === 'ipo' && (
@@ -195,6 +198,10 @@ export function DecideModal({ row, asOf, onClose, onSaved }) {
               <div className="v">{row.mcap_now != null ? `₹${fmtNum(row.mcap_now, 0)}cr` : '–'}</div></div>
             <div className="fact"><div className="k">Today</div><div className="v"><OnList r={row} /></div></div>
           </div>
+
+          {isSkip(row) && <div className="skip-note"><b>{scanName(row)} says skip this stock</b>
+            <ul>{skipReasons(row).map((x) => <li key={x}>{x}</li>)}</ul>
+            <span>It rose enough to get on the list, then failed these checks. It stays listed so you can see it, but it does not enter the buying queue.</span></div>}
 
           <div className="note-sec">
             <h3>Decision</h3>

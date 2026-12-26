@@ -28,8 +28,9 @@ def test_small_sme_rule_edges():
 
 
 def test_setups_that_can_never_qualify():
-    for ep in ({"board": "sme", "migrant": True}, {"board": "sme", "repeat_signal": True},
-               {"board": "sme", "low_promoter": True}, {"board": "bear"},
+    low = mb.label({**SMALL, "board": "sme", "low_promoter": True, "prom": 47.8}, "CONFIRMED")
+    assert low == {"must_buy": False, "must_why": None, "must_miss": ["promoters hold 48%, under 50%"]}
+    for ep in ({"board": "sme", "migrant": True}, {"board": "sme", "repeat_signal": True}, {"board": "bear"},
                {"board": "ipo", "ipo_board": "MAIN", "ipo_tier": "B"}):
         assert mb.label({**SMALL, **ep}, "CONFIRMED") == {"must_buy": False, "must_why": None, "must_miss": None}
     for tier in ("A", "H", "R"):
@@ -43,6 +44,65 @@ def test_next_bull_rule_uses_the_first_day():
     assert mb.label({**ep, "first_leader": 69.9}, "PROVE IT")["must_miss"] == ["leader score 69, needs 70"]
     assert not mb.label({**ep, "first_grade": "B"}, "PROVE IT")["must_buy"]
     assert not mb.label({"board": "main", "grade": "A+", "leader_score": 90}, "PROVE IT")["must_buy"]   # old file
+
+
+def test_above_200_is_judged_by_the_same_rule_but_never_a_must_buy():
+    ep = {"board": "main", "above_200": True, "first_grade": "A+", "first_leader": 70.0}
+    got = mb.label(ep, "PROVE IT")
+    assert (got["must_buy"], got["must_above"], got["must_miss"]) == (False, True, []) and "leader score 70" in got["must_why"]
+    got = mb.label(ep, "ATTEMPT")
+    assert not got["must_buy"] and not got["must_above"] and len(got["must_miss"]) == 1
+    assert "must_above" not in mb.label({**ep, "above_200": False}, "PROVE IT")
+    # new only if the stock had no signal at a price up to Rs 200 in the 60 sessions before
+    cheap = np.zeros((100, 2), bool)
+    cheap[39, 0] = cheap[30, 1] = True
+    assert mb.fresh_above(cheap, 100, 0) and not mb.fresh_above(cheap, 99, 0) and mb.fresh_above(cheap, 91, 1)
+    assert not mb.fresh_above(cheap, 90, 1) and mb.fresh_above(cheap, 0, 0)
+
+
+def test_signals_above_200_get_their_own_file_and_never_queue(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    for name in ("MARKET", "SME_MARKET", "IPO_MARKET", "BEAR_MARKET", "USER", "LADDER"):
+        monkeypatch.setattr(sl, name, tmp_path / f"{name}.json")
+    dates = pd.bdate_range("2026-01-01", periods=100)
+    days = [str(d.date()) for d in dates]
+    # the market reached prove it on session 40 and fell back to attempt on session 90
+    state = ["ATTEMPT"] * 40 + ["PROVE IT"] * 50 + ["ATTEMPT"] * 10
+    sl.LADDER.write_text(json.dumps({"apply_to": [], "sizes": {}, "history": {"dates": days, "state": state}}))
+    cols = pd.Index(["OLD", "NEW", "WASCHEAP", "WEAK", "MARKET", "EARLY"])
+    fired = {"OLD": 50, "NEW": 85, "WASCHEAP": 85, "WEAK": 86, "MARKET": 95, "EARLY": 10}
+    on = pd.DataFrame(False, index=dates, columns=cols)
+    for k, t in fired.items():
+        on.loc[dates[t], k] = True
+    cheap = pd.DataFrame(False, index=dates, columns=cols)
+    cheap.loc[dates[60], "WASCHEAP"] = True
+    yes, px = pd.DataFrame(True, index=dates, columns=cols), np.full((100, 6), 300.0)
+    px[99] = 330.0
+    panel = SimpleNamespace(dates=dates, close=pd.DataFrame(px, index=dates, columns=cols), c=px, c_raw=px, mcap=px,
+                            symbol=pd.Series(cols, index=cols), _rs126=pd.DataFrame(96.0, index=dates, columns=cols),
+                            signal_matrix=lambda: cheap, signal_parts=lambda: {
+                                "eligible": yes, "accel_ok": yes, "rs_ok": on, "price_ok": ~on})
+    monkeypatch.setattr(sl, "_grade_episodes", lambda p, eps, first, i: [e.update(
+        first_grade="A", grade="A", first_leader=60.0 if e["symbol"] == "WEAK" else 80.0, leader_score=99.0) for e in eps])
+    sl.write_above(panel)
+    out = json.loads(sl.ABOVE_MARKET.read_text())
+    assert [e["symbol"] for e in out["episodes"]] == ["OLD", "NEW"]         # not EARLY, WEAK, MARKET or WASCHEAP
+    assert {e["symbol"]: e["must_miss"][0][:12] for e in out["near"]} == {"WEAK": "leader score", "MARKET": "the market w"}
+    assert out["near"][0]["ret_since_signal"] == pytest.approx(.1) and "close" not in out["near"][0]
+
+    sl.MARKET.write_text(json.dumps({"as_of": days[-1], "dates": days, "episodes": []}))
+    v = sl.view()
+    by = {r["symbol"]: r for r in v["rows"]}
+    assert set(by) == {"OLD", "NEW"} and [n["symbol"] for n in v["above_near"]] == ["WEAK", "MARKET"]
+    assert by["NEW"]["above_open"] and not by["OLD"]["above_open"] and v["counts"]["above"] == 1
+    assert v["counts"]["queue"] == v["counts"]["must"] == 0 and not any(r["must_buy"] or r["in_queue"] or r["second_list"] for r in v["rows"])
+    assert by["NEW"]["priority_label"] == "₹200+" and by["NEW"]["source_label"] == "Next Bull above ₹200"
+    # a purchase can be recorded, and it survives when a corrected price removes the signal
+    sl.set_entry(by["NEW"]["id"], {"status": "BOUGHT", "buy_price": 300})
+    on.loc[dates[85], "NEW"] = False
+    sl.write_above(panel)
+    held = {r["symbol"]: r for r in sl.view()["rows"]}["NEW"]
+    assert held["status"] == "BOUGHT" and held["above_200"] and not held["in_queue"]
 
 
 def test_company_size_is_point_in_time(tmp_path, monkeypatch):

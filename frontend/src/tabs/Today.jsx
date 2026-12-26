@@ -1,12 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { fetchBullStart, fetchDataHealth, fetchIpoWatch, fetchLedger, fetchNextBullWatch, fmtNum, fmtPct } from '../api.js';
+import { skipReasons } from '../chart/known.js';
 import { DecideModal, STATUS_PILL, Stage, signed, sizeLabel } from '../components/LedgerDecide.jsx';
 import { mustColumns, sizeColumn } from '../components/MustBuy.jsx';
 import BreadthLine from '../components/BreadthLine.jsx';
 import { Bars, DataTable, MarketBar, PageHead, Pill, Score, Section, StartAlert, Stat, Sym } from '../components/ui.jsx';
 
 const SETUP = {
-  main: (r) => `Next Bull ${r.grade || ''}`, sme: (r) => (r.migrant ? 'SME, moved up' : 'SME breakout'),
+  main: (r) => `Next Bull ${r.grade || ''}${r.above_200 ? ', above ₹200' : ''}`, sme: (r) => (r.migrant ? 'SME, moved up' : 'SME breakout'),
   ipo: (r) => `IPO rule ${r.ipo_tier}`, bear: () => 'Bear reversal',
 };
 const setupOf = (r) => SETUP[r.board](r);
@@ -35,18 +36,18 @@ function nearNames(nb, ipo, sme) {
   const out = [];
   (nb?.signals || []).filter((r) => r.action === 'WAIT').forEach((r) => out.push({
     symbol: r.symbol, scan: 'Next Bull', sub: r.broad_industry, needs: r.action_why, score: r.leader_score, cut: 50, gap: 0, tv: r.turnover_cr }));
-  (nb?.warming || []).filter((r) => ['A+', 'A'].includes(r.grade) && r.leader_score >= 50).forEach((r) => {
+  (nb?.warming || []).filter((r) => r.fund_only || (['A+', 'A'].includes(r.grade) && r.leader_score >= 50)).forEach((r) => {
     const n = [r.rs126 < 90 && `6-month rank ${Math.round(r.rs126)} (needs 90)`,
       r.turnover_accel < 1.5 && `traded value ${fmtNum(r.turnover_accel, 1)}x normal (needs 1.5x)`].filter(Boolean);
-    out.push({ symbol: r.symbol, scan: 'Next Bull', sub: r.broad_industry, needs: n.join(', '), score: r.leader_score, cut: 50,
+    out.push({ symbol: r.symbol, scan: 'Next Bull', sub: r.broad_industry, needs: n.join(', '), score: r.leader_score, cut: 50, skip: r.fund_only && skipReasons({ vetoes: r.skip_why }),
       gap: Math.max(0, 90 - r.rs126) / 100, tv: r.turnover_cr });
   });
   const breakout = (r, scan) => out.push({ symbol: r.symbol, scan, sub: r.company,
     needs: `a close above ₹${fmtNum(r.pivot, 1)}${r.needs_turnover_cr ? ` with ₹${r.needs_turnover_cr} cr traded` : ' on 2x volume'}`,
-    score: r.rank ?? null, cut: null, gap: r.to_pivot, tv: r.turnover_cr });
+    score: r.rank ?? null, cut: null, gap: r.to_pivot, tv: r.turnover_cr, skip: r.low_promoter && skipReasons(r) });
   (ipo?.rows || []).filter((r) => r.status === 'BASING' && r.tier === 'A' && r.to_pivot <= 0.05).forEach((r) => breakout(r, 'IPO rule A'));
   (sme?.basing || []).filter((r) => r.lane !== 'M' && r.to_pivot <= 0.03).forEach((r) => breakout(r, 'SME breakout'));
-  return out.sort((a, b) => a.gap - b.gap);
+  return out.sort((a, b) => Number(!!a.skip) - Number(!!b.skip) || a.gap - b.gap);     // marked ones last
 }
 
 export function HealthList({ health }) {
@@ -142,7 +143,7 @@ export default function Today({ bundle, onOpen, goTab }) {
   const nearCols = [
     { key: 'sym', label: 'Stock', left: true, value: (r) => r.symbol, render: (r) => <Sym symbol={r.symbol} sub={r.sub} onOpen={onOpen} /> },
     { key: 'scan', label: 'Scan', left: true, value: (r) => r.scan, render: (r) => r.scan },
-    { key: 'needs', label: 'Still needs', left: true, wrap: true, render: (r) => r.needs },
+    { key: 'needs', label: 'Still needs', left: true, wrap: true, render: (r) => <>{r.needs}{r.skip && <> <Pill tone="red">skip</Pill> {r.skip.join('. ')}</>}</> },
     { key: 'gap', label: 'Distance', title: 'rise to the breakout level, or points of 6-month rank', value: (r) => -r.gap,
       render: (r) => (r.scan === 'Next Bull' ? (r.gap ? `${Math.round(r.gap * 100)} pts` : '–') : signed(r.gap, 1)) },
     { key: 'score', label: 'Score', value: (r) => r.score, render: (r) => <Score value={r.score} cut={r.cut} /> },
@@ -192,7 +193,7 @@ export default function Today({ bundle, onOpen, goTab }) {
       </div>
 
       <Section title="Close to a signal" note="Not buys yet. These need one more thing to happen.">
-        <DataTable columns={nearCols} rows={near} rowKey={(r) => r.scan + r.symbol} onRow={(r) => onOpen(r.symbol)} limit={10} none="Nothing is close today." />
+        <DataTable columns={nearCols} rows={near} rowKey={(r) => r.scan + r.symbol} onRow={(r) => onOpen(r.symbol)} limit={20} none="Nothing is close today." />
       </Section>
 
       <div className="two-up">

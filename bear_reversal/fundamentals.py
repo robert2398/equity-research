@@ -197,7 +197,7 @@ def next_bull_skip(symbol: str) -> list[str] | None:
     """Why Next Bull grades this stock X (never a buy), or None. That verdict outranks both lists: one of its
     vetoes, big funds under 2%, is a plus for breakouts in general but went with worse Next Bull trades."""
     d = _read("next_bull_watch.json")
-    for r in [*(d.get("signals") or []), *(d.get("warming") or [])]:
+    for r in [*(d.get("signals") or []), *(d.get("warming") or []), *(d.get("leaders") or [])]:
         if r.get("symbol") == symbol and r.get("grade") == "X":
             return r.get("vetoes") or ["hard veto"]
     return None

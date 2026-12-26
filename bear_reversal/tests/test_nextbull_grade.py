@@ -62,6 +62,75 @@ def test_fundamentals_are_point_in_time(tmp_path, monkeypatch):
     assert F.loc[1, "prom_chg"] == -4.5
 
 
+def _owners(rows):
+    return pd.DataFrame([{"prom": v, "fii": 1.0, "dii": 2.0} for v in rows.values()],
+                        index=pd.DatetimeIndex(pd.to_datetime(list(rows)), name="period_end"))
+
+
+def test_promoter_change_is_measured_over_exactly_one_year(tmp_path, monkeypatch):
+    """SBC, Dec 2026: 57.8% in Mar 2025, 50.7% in Sep 2025, 51.0% in Sep 2026. The yearly table has no Sep 2025,
+    so the check used to compare Sep 2026 with Mar 2025: 18 months, and a cut that had long ended."""
+    monkeypatch.setattr(sf, "STORE", tmp_path)
+    fin = pd.DataFrame({"sales": [100.0, 120.0], "np": [5.0, 6.0]}, index=pd.to_datetime(["2025-03-31", "2026-03-31"]))
+    q = _owners({"2025-03-31": 57.77, "2025-06-30": 52.83, "2025-09-30": 50.67, "2025-12-31": 50.35,
+                 "2026-03-31": 50.35, "2026-06-30": 50.28, "2026-09-30": 50.96})
+    y = fin.join(_owners({"2025-03-31": 57.77, "2026-03-31": 50.35, "2026-09-30": 50.96}), how="outer")
+    y.index.name = "period_end"
+    sf.save_json("SBC", y, "C", "2026-11-03", q=q)
+    X = pd.DataFrame({"symbol": "SBC", "close": 79.0, "date": pd.to_datetime(["2026-07-01", "2026-12-24"])})
+    F = lab.fund_features(X)
+    assert F["prom_chg"].round(2).tolist() == [-7.42, 0.29]             # Mar on Mar, then Sep on Sep
+    assert lab.HARD_VETOES["promoters cut stake > 2pp in a year"](F).tolist() == [True, False]
+    assert F["prom"].tolist() == [50.35, 50.96]
+    # January: the page now ends in Dec 2026 (not public yet) and its yearly table has dropped Sep 2026
+    sf.save_json("SBC", y.rename(index={pd.Timestamp("2026-09-30"): pd.Timestamp("2026-12-31")}), "C", "2027-01-20",
+                 q=pd.concat([q, _owners({"2026-12-31": 51.0})]))
+    jan = lab.fund_features(X.iloc[[1]].assign(date=pd.Timestamp("2027-01-25"))).loc[0]
+    assert round(jan["prom_chg"], 2) == .29 and jan["prom"] == 50.96     # not March's 50.35
+
+
+def test_big_funds_come_from_the_newest_public_quarter(tmp_path, monkeypatch):
+    """CONFIPET: 2.8% in Mar 2025, 0.7% in Dec 2025, 0.5% in Mar 2026, 3.2% in Sep 2026. The yearly table alone said
+    2.8% in Apr 2026, and would fall back to 0.5% once the page of Jan 2027 drops Sep 2026 from it."""
+    monkeypatch.setattr(sf, "STORE", tmp_path)
+    fin = pd.DataFrame({"sales": [100.0, 120.0], "np": [5.0, 6.0]}, index=pd.to_datetime(["2025-03-31", "2026-03-31"]))
+    funds = lambda **k: pd.DataFrame({"prom": 56.0, "fii": list(k.values()), "dii": 0.0},                               # noqa: E731
+                                     index=pd.DatetimeIndex([x[1:].replace("_", "-") for x in k], name="period_end"))
+    q = funds(d2025_03_31=2.81, d2025_12_31=.70, d2026_03_31=.49, d2026_06_30=1.0, d2026_09_30=3.16)
+    y = fin.join(q.iloc[[0, 2, 4]], how="outer")
+    y.index.name = "period_end"
+    sf.save_json("CONFIPET", y, "C", "2026-11-03", q=q)
+    at = lambda d: lab.fund_features(pd.DataFrame({"symbol": ["CONFIPET"], "close": 50.0, "date": pd.to_datetime([d])}))   # noqa: E731
+    fires = lambda d: bool(lab.HARD_VETOES["institutions < 2%"](at(d))[0])                                                # noqa: E731
+    assert at("2026-04-21").loc[0, "inst"] == .70 and fires("2026-04-21")
+    assert at("2026-12-13").loc[0, "inst"] == 1.0                        # Sep 2026 is public 75 days on, not before
+    assert at("2026-12-24").loc[0, "inst"] == 3.16 and not fires("2026-12-24")
+    sf.save_json("CONFIPET", y.rename(index={pd.Timestamp("2026-09-30"): pd.Timestamp("2026-12-31")}), "C",
+                 "2027-01-20", q=pd.concat([q, funds(d2026_12_31=3.3)]))
+    assert at("2027-01-25").loc[0, "inst"] == 3.16 and not fires("2027-01-25")
+
+
+def test_blank_funds_are_nil_only_when_the_row_has_a_figure_somewhere(tmp_path, monkeypatch):
+    monkeypatch.setattr(sf, "STORE", tmp_path)
+    ix = pd.DatetimeIndex(["2026-06-30", "2026-09-30"], name="period_end")
+    y = pd.DataFrame({"sales": [1.0, 2.0], "prom": 60.0, "fii": [.5, np.nan], "dii": [np.nan, .2]}, index=ix)
+    sf.save_json("AAA", y, "C", "2026-11-03")
+    sf.save_json("BBB", y.assign(dii=np.nan), "C", "2026-11-03")
+    o = sf.load_owners(["AAA", "BBB", "NONE"])
+    assert o["AAA"]["funds"].tolist() == [.5, .2] and o["BBB"]["funds"].isna().all() and "NONE" not in o
+
+
+def test_one_year_pairs_readings_a_year_apart():
+    s = lambda **k: pd.Series(list(k.values()), index=pd.to_datetime([x[1:].replace("_", "-") for x in k]), dtype=float)   # noqa: E731
+    assert sf.one_year(s(d2025_09_30=50, d2025_12_31=49, d2026_09_30=51)) == (51, 50)
+    assert sf.one_year(s(d2025_09_30=50, d2026_10_26=51)) == (51, 50)    # an extra filing between quarters
+    # the quarterly table starts in Dec 2023: Sep 2024 has no Sep 2023, so March on March is used
+    assert sf.one_year(s(d2023_03_31=60, d2024_03_31=58, d2024_09_30=40)) == (58, 60)
+    assert np.isnan(sf.one_year(s(d2025_03_31=58, d2026_09_30=51))).all()   # 18 months is not a year
+    assert np.isnan(sf.one_year(s(d2020_03_31=60, d2021_03_31=50, d2026_09_30=51))).all()   # too old to matter
+    assert np.isnan(sf.one_year(s(d2026_09_30=51))).all() and np.isnan(sf.one_year(s())).all()
+
+
 def test_grade():
     d = pd.DataFrame({"turnover_cr": [3, 30, 3, 3, 3], "prom_chg": [0, 0, -3, 0, 0],
                       "inst": [5, 5, 5, 1, 5], "has_fund": [True] * 5, "np": [10, 10, 10, 10, -1],

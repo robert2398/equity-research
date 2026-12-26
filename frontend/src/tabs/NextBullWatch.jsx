@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   fetchNextBullWatch, fetchDossier, fetchLedger, requestAiNote, requestAiBrief, fmtPct, fmtNum,
 } from '../api.js';
+import { skipReasons } from '../chart/known.js';
 import { DecideModal, LedgerButton, MustTag, SizePill, ledgerEpisode, sizeLabel } from '../components/LedgerDecide.jsx';
 import { DataTable, Fold, MarketBar, PageHead, Pill, Score, Section, Stat, Sym } from '../components/ui.jsx';
 
@@ -414,7 +415,7 @@ export function DossierModal({ symbol, onClose, onOpenChart }) {
 const ACTION_TONE = { BUY: 'green', WAIT: 'amber', SKIP: 'grey' };
 
 /** Signals, warming names and the above-200 watchlist share these columns. */
-function columnsFor({ kind, onOpen, aiMeta, notes, busy, onAi, onDossier, ledgerOf, onLedger }) {
+function columnsFor({ kind, marked, onOpen, aiMeta, notes, busy, onAi, onDossier, ledgerOf, onLedger }) {
   const isSignal = kind === 'signal';
   return [
     isSignal && { key: 'action', label: 'Rule says', title: 'what the rules say today, and the grade: A+ and A pass every check, B waits for the market clock, X has a hard veto', left: true, value: (r) => ({ BUY: 0, WAIT: 1, SKIP: 2 }[r.action] ?? 3),
@@ -437,8 +438,10 @@ function columnsFor({ kind, onOpen, aiMeta, notes, busy, onAi, onDossier, ledger
     { key: 'tv', label: '₹cr a day', title: 'median daily traded value, 60 sessions', value: (r) => r.turnover_cr, render: (r) => fmtNum(r.turnover_cr, 1) },
     { key: 'r6', label: '6 months', value: (r) => r.ret6m, render: (r) => <span className={r.ret6m >= 0 ? 'pos' : 'neg'}>{fmtPct(r.ret6m, 0)}</span> },
     isSignal && { key: 'age', label: 'On for', title: 'sessions in a row the signal has held', value: (r) => r.days_on, render: (r) => `${r.days_on}d` },
+    marked && { key: 'skip', label: 'Why skip', title: 'listed, but these checks keep it from being a buy', left: true, wrap: true,
+      render: (r) => (r.skip_why ? <><Pill tone={r.fund_only ? 'red' : 'grey'}>skip</Pill> {skipReasons({ vetoes: r.skip_why }).join('. ')}</> : '') },
     { key: 'why', label: isSignal ? 'Why' : 'Leader score made of', left: true, wrap: true,
-      render: (r) => (isSignal && r.action_why ? r.action_why : r.leader_note || '–') },
+      render: (r) => (!isSignal || !r.action_why ? r.leader_note || '–' : r.grade === 'X' ? skipReasons({ vetoes: r.skip_why || r.vetoes }).join('. ') : r.action_why) },
     kind !== 'leader' && { key: 'act', label: '', render: (r) => (
       <div className="cell-actions" onClick={(e) => e.stopPropagation()}>
         {isSignal && ledgerOf && <LedgerButton entry={ledgerOf(r.symbol)} onClick={() => onLedger(ledgerOf(r.symbol))} />}
@@ -561,11 +564,11 @@ export default function NextBullWatch({ onOpen }) {
       </Section>
 
       <Section title="Warming up" note="Rank 75 or more and volume picking up. Watch only.">
-        <DataTable columns={columnsFor({ kind: 'warming', ...props })} rows={data.warming} rowKey={(r) => r.symbol} onRow={open} limit={10} />
+        <DataTable columns={columnsFor({ kind: 'warming', marked: data.warming.some((r) => r.skip_why), ...props })} rows={data.warming} rowKey={(r) => r.symbol} onRow={open} limit={20} />
       </Section>
 
       {!!data.leaders?.length && <Section title="Leaders above ₹200" note={data.leaders_note}>
-        <DataTable columns={columnsFor({ kind: 'leader', ...props })} rows={data.leaders} rowKey={(r) => r.symbol} onRow={open} limit={10} />
+        <DataTable columns={columnsFor({ kind: 'leader', marked: data.leaders.some((r) => r.skip_why), ...props })} rows={data.leaders} rowKey={(r) => r.symbol} onRow={open} limit={20} />
       </Section>}
 
       {!!groups.length && <Section title="Industries by strength" note="Average 6-month rank of each industry's stocks. It is 40 of the leader score's 100 points.">

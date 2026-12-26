@@ -10,6 +10,9 @@ Read it with care. The label was chosen after looking at these same signals: abo
 a few dozen rules were tried, so its record here flatters it. Company sizes before 2024 use the first
 later NSE share count. Trades from 2025-26 have not had their two years.
 
+Next Bull signals above Rs 200 that meet the same rule are scored apart (`above`): they have their own
+group on the Must Buy page and are never queued.
+
     python bear_reversal/must_buy_lab.py    # reports/MUST_BUY_LAB.md + ui_data/must_buy_lab.json (~1 min)
 """
 from __future__ import annotations
@@ -70,6 +73,26 @@ def signals(P, S, ipo, clk, px, rung: pd.Series) -> pd.DataFrame:
     E[["top", "top_wait"]] = [to_top(px, e.t, e.j, e.entry) for e in E.itertuples()]
     E["top_wait"] = E["top_wait"].astype(int)
     E["y"] = E["date"].dt.year
+    return E.sort_values("date").reset_index(drop=True)
+
+
+def above_200(P, px: Prices, rung: pd.Series) -> pd.DataFrame:
+    """The Next Bull signal at a price above Rs 200, grade A+ or A with a leader score of LEADER_MIN or more:
+    `must` marks those that meet the must-buy rule. Not in signals(): the dashboard never queues them."""
+    from leader_score import LEADER_MIN
+    E = next_bull_events(P, px, cheap=False)
+    cheap = P.signal_matrix().to_numpy()
+    t, j = P.close.index.get_indexer(E["date"]), P.close.columns.get_indexer(E["key"])
+    new = np.array([mb.fresh_above(cheap, a, b) for a, b in zip(t, j)], bool)
+    E = E[new & E["grade"].isin(["A+", "A"]) & (E["score"] >= LEADER_MIN)].assign(price=lambda d: P.c_raw[t, j][d.index])
+    E["rung"] = rung.reindex(E["date"], method="ffill").to_numpy()
+    E["must"] = [not mb.check_leader(r.grade, r.score, r.rung) for r in E.itertuples()]
+    E["lane"], E["size_cr"], E["y"] = "NB " + E["grade"], np.nan, E["date"].dt.year
+    E = add_trades(E, px)
+    E["j"] = [px.col[(b, k)] for b, k in zip(E["board"], E["key"])]
+    E["trade"] = [marked(px, e.t, e.j, e.entry, COST["M"]) for e in E.itertuples()]
+    E[["top", "top_wait"]] = [to_top(px, e.t, e.j, e.entry) for e in E.itertuples()]
+    E["top_wait"] = E["top_wait"].astype(int)
     return E.sort_values("date").reset_index(drop=True)
 
 
@@ -185,6 +208,8 @@ def run() -> dict:
     rung = market_ladder.frame(P.breadth200)["state"]
     px = Prices(W, S)
     E = signals(P, S, load_ipo(), sme_watch.bull_clock(), px, rung)
+    A = above_200(P, px, rung)
+    dear, near_nb = A[A["must"]], E[E["must"] & (E["source"] == "Next Bull")]
     must, board, nb = E["must"], E["source"] == "SME board", E["source"] == "Next Bull"
     sm = E[board & ~E["lane"].isin(["M", "B"]) & (E["traded_cr"] >= mb.TRADED_MIN_CR) & E["rung"].isin(mb.SME_RUNGS)]
 
@@ -198,11 +223,29 @@ def run() -> dict:
     B = books({"Queue without the label": pack(live, p0),
                "Must buys first, then the queue": pd.concat([pack(live, np.where(live["must"], 0, p0)),
                                                              pack(second[second["must"]], 0)], ignore_index=True),
-               "Must buys only": pack(E[must], 0)}, px)
+               "Must buys only": pack(E[must], 0),
+               "Must buys and those above ₹200 first, then the queue": pd.concat([
+                   pack(live, np.where(live["must"], 0, p0)), pack(second[second["must"]], 0), pack(dear, 0)], ignore_index=True),
+               "Must buys and those above ₹200 only": pd.concat([pack(E[must], 0), pack(dear, 0)], ignore_index=True)}, px)
 
     months = E[must & (E["y"] >= 2020)].groupby(E["date"].dt.to_period("M")).size().reindex(
         pd.period_range("2020-01", px.dates[-1], freq="M"), fill_value=0)
     last = pd.DataFrame(px.close).ffill().iloc[-1].to_numpy()
+
+    def past(d):
+        return [{"symbol": e.symbol, "date": str(e.date.date()),
+                 "setup": e.lane.replace("NB", "Next Bull") if e.lane.startswith("NB") else SETUP[e.lane],
+                 "size_cr": None if not np.isfinite(e.size_cr) else round(e.size_cr),
+                 "best": round(float(e.peak), 2), "top": round(e.top, 2),
+                 "top_date": str(px.dates[e.t + e.top_wait].date()), "trade": round(e.trade, 3),
+                 "one_year": None if not np.isfinite(e.r1y) else round(float(e.r1y), 3),
+                 "now": round(float(last[e.j] / e.entry - 1), 3)} for e in d.iloc[::-1].itertuples()]
+
+    both = pd.concat([near_nb.assign(cheap=True), dear.assign(cheap=False)], ignore_index=True)
+    above = {n: {"above": {**stats(a), "top5": tops(a).get("reached", {}).get("5", 0)},
+                 "cheap": {**stats(c), "top5": tops(c).get("reached", {}).get("5", 0)}}
+             for n, (lo, hi) in (("2016-24", (2016, 2024)), ("2025-26", (2025, 2026)))
+             for a, c in ((dear[dear["y"].between(lo, hi)], near_nb[near_nb["y"].between(lo, hi)]),)}
     out = {
         "generated_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "as_of": str(px.dates[-1].date()), "rule": mb.RULE,
@@ -220,13 +263,11 @@ def run() -> dict:
         "frequency": {"per_month": round(float(months.mean()), 1), "months": int(len(months)),
                       "none": int((months == 0).sum()), "most": int(months.max()),
                       "by_year": {str(y): int(n) for y, n in months.groupby(months.index.year).sum().items()}},
-        "past": [{"symbol": e.symbol, "date": str(e.date.date()),
-                  "setup": e.lane.replace("NB", "Next Bull") if e.lane.startswith("NB") else SETUP[e.lane],
-                  "size_cr": None if not np.isfinite(e.size_cr) else round(e.size_cr),
-                  "best": round(float(e.peak), 2), "top": round(e.top, 2),
-                  "top_date": str(px.dates[e.t + e.top_wait].date()), "trade": round(e.trade, 3),
-                  "one_year": None if not np.isfinite(e.r1y) else round(float(e.r1y), 3),
-                  "now": round(float(last[e.j] / e.entry - 1), 3)} for e in E[must].iloc[::-1].itertuples()]}
+        "above": {"spans": above, "luck": {
+            "Against other good grades above ₹200": {f"{g}x": shuffle(A, A["must"], g) for g in (2, 3, 5)},
+            "Cheaper Next Bull must buys against these": {f"{g}x": shuffle(both, both["cheap"], g) for g in (2, 3, 5)}},
+            "past": [{**r, "price": round(float(p), 1)} for r, p in zip(past(dear), dear["price"].iloc[::-1])]},
+        "past": past(E[must])}
     OUT_JSON.parent.mkdir(parents=True, exist_ok=True)
     OUT_JSON.write_text(json.dumps(out, indent=1), encoding="utf-8")
     write_md(out)
@@ -280,6 +321,17 @@ def write_md(o: dict) -> None:
     for k, (n, d) in enumerate(o["books"].items()):
         L.append(f"| {n} | " + " | ".join(f"{pc(d[s]['cagr'])}" + ("" if k == 0 else f" ({d[s]['vs_old'] * 100:+.1f}, {d[s]['better']:.0%})")
                                           + f" | {pc(d[s]['drawdown'])}" for s in spans) + " |")
+    L += ["", "## The same rule above ₹200", "", "Next Bull signals at a share price above ₹200 that meet the leader rule. They have their "
+          "own group on the Must Buy page and are never queued.", "",
+          "| Signals from | Group | Signals | Doubled | 3x | 5x | 5x at the absolute top | Middle trade | Lost over 30% |", "|---|---|---|---|---|---|---|---|---|"]
+    for n, d in o["above"]["spans"].items():
+        for k, name in (("above", "Above ₹200"), ("cheap", "Next Bull must buys, up to ₹200")):
+            s = d[k]
+            if s["n"]:
+                L.append(f"| {n} | {name} | {s['n']} | {pc(s['x2'])} | {pc(s['x3'])} | {pc(s['x5'])} ({s['n5']}) | {pc(s['top5'] / s['n'])} | {pc(s['middle'], True)} | {pc(s['lost30'])} |")
+    L += ["", "| Same-year gap (chance of luck) | 2x | 3x | 5x |", "|---|---|---|---|"]
+    for n, d in o["above"]["luck"].items():
+        L.append(f"| {n} | " + " | ".join(f"{d[k]['gap'] * 100:+.0f} points ({d[k]['p']:.3f})" for k in ("2x", "3x", "5x")) + " |")
     f = o["frequency"]
     L += ["", "## How often", "", f"{f['per_month']} a month on average since 2020, but in bursts: none in {f['none']} of {f['months']} months, "
           f"{f['most']} in the busiest. By year: " + ", ".join(f"{y} {n}" for y, n in f["by_year"].items()) + ".", "",

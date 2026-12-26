@@ -189,7 +189,7 @@ def _decide(r: dict, size: dict | None) -> None:
         if size:
             r.update(size)
     elif g in ("A+", "A"):
-        action, why = "SKIP", f"leader score {ls:.0f} is under {LEADER_MIN:.0f}"
+        action, why = "SKIP", f"leader score {int(ls)} is under {LEADER_MIN:.0f}"
     elif g == "X":
         action, why = "SKIP", "; ".join(r.get("vetoes") or []) or "hard veto"
     elif g == "B":
@@ -197,6 +197,26 @@ def _decide(r: dict, size: dict | None) -> None:
     else:
         action, why = "WAIT", "not graded"
     r["action"], r["action_why"] = action, why
+
+
+def _mark(rows: list[dict], clock_ok: bool) -> list[dict]:
+    """skip_why = what keeps each stock from being a buy, or None; fund_only = that is only the company's own
+    figures (a fundamentals veto, or a leader score under LEADER_MIN: 60 of its 100 points are sales), so the
+    stock stays in its table with the reason. Unmarked rows first."""
+    from leader_score import LEADER_MIN
+    from nextbull_lab import CROWDED
+    for r in rows:
+        why = list(r.get("vetoes") or []) if r.get("grade") == "X" else []
+        if r.get("leader_score") is not None and r["leader_score"] < LEADER_MIN:
+            why.append(f"leader score {int(r['leader_score'])} is under {LEADER_MIN:.0f}")
+        r["skip_why"] = why or None
+        r["fund_only"] = bool(why and clock_ok and CROWDED not in why)
+    return sorted(rows, key=lambda r: bool(r["skip_why"]))
+
+
+def _cap(rows: list[dict], n: int) -> list[dict]:
+    """The first n rows, and every later one that fails only on fundamentals: marked, never dropped."""
+    return rows[:n] + [r for r in rows[n:] if r["fund_only"]]
 
 
 def _group_table(feats: pd.DataFrame, group: pd.DataFrame | None, top: int = 58) -> list[dict]:
@@ -221,10 +241,11 @@ def _above_cap(feats: pd.DataFrame) -> pd.Series:
             & (feats["turnover_accel"] >= SIG_ACCEL))
 
 
-LEADERS_NOTE = ("Same signal, but priced above ₹200: a watchlist, not a buy. As single trades these "
-                "leaders reached 5x about as often as the cheap ones (9% vs 2% for low scores, "
-                "2016-24), but adding them to a 20-stock book lowered its return in every period "
-                "tested, because they took slots from cheaper names.")
+LEADERS_NOTE = ("The same signal as the table above, at a share price above ₹200. A watchlist, not buys: "
+                "cheaper shares became 10x winners about twice as often, and in a 20-stock test these took "
+                "the slots of cheaper winners. One that meets every must-buy rule on the day it fires gets "
+                "its own group on the Must Buy page. Stocks that fail only a fundamentals check come last, "
+                "with the reason.")
 
 
 def run(max_names: int = 40) -> dict:
@@ -278,16 +299,23 @@ def run(max_names: int = 40) -> dict:
         write_market(panel, i)
     except Exception as e:
         print(f"signal ledger skipped: {type(e).__name__}: {e}")
-    signals = _rows(feats[sig], held, graded)[:max_names]
-    warm = _rows(feats[warming(feats)], None, graded)[:max_names]
+    try:                                              # the same signal above Rs 200, for the Must Buy page
+        from signal_ledger import write_above
+        write_above(panel, i)
+    except Exception as e:
+        print(f"signals above Rs 200 skipped: {type(e).__name__}: {e}")
+    from nextbull_lab import GOOD_CLOCK
+    clock_ok = regime["phase"] in GOOD_CLOCK
+    signals = _cap(_mark(_rows(feats[sig], held, graded), clock_ok), max_names)
+    warm = _cap(_mark(_rows(feats[warming(feats)], None, graded), clock_ok), max_names)
     size = market_ladder.stage_for("main", ladder) if ladder is not None else None
     for r in signals:                                 # what to do, and how much, for every signal
         _decide(r, size)
     order = {"BUY": 0, "WAIT": 1, "SKIP": 2}
     signals.sort(key=lambda r: order[r["action"]])    # stable: grade, then leader score inside
     from leader_score import LEADER_MIN
-    leaders = [r for r in _rows(feats[above], None, graded)
-               if r.get("grade") in ("A+", "A") and (r.get("leader_score") or 0) >= LEADER_MIN][:25]
+    leaders = _cap([r for r in _mark(_rows(feats[above], None, graded), clock_ok) if r["fund_only"]
+                    or r.get("grade") in ("A+", "A") and (r.get("leader_score") or 0) >= LEADER_MIN], 25)
     groups = _group_table(feats, group)
 
     # research-dossier facts for every listed name (no LLM; research_dossier.py)

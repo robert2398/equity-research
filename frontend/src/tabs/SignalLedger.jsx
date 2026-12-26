@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { fetchLedger, saveLedgerSettings, fmtNum } from '../api.js';
+import { isSkip } from '../chart/known.js';
 import { DossierModal } from './NextBullWatch.jsx';
 import {
   DecideModal, LedgerGrade, OnList, STATUS_PILL, Stage, Tags, signed, sizeLabel,
@@ -33,6 +34,7 @@ function Rules({ rules, ladder }) {
   const rows = [
     rules.must && { p: 0, k: 'Must buy, SME', t: rules.must.sme, e: '2016-26: 18% of 116 reached 5x, against 3% of the larger SME signals' },
     rules.must && { p: 0, k: 'Must buy, Next Bull', t: rules.must.main, e: '2016-26: 14% of 77 reached 5x, 47% reached 3x' },
+    rules.must?.above && { p: 6, k: 'Next Bull above ₹200', t: `${rules.must.above}; own group on the Must Buy page, never queued`, e: '2016-24: 9% of 65 reached 5x, against 15% of the cheaper ones' },
     ...Object.entries(rules.ipo || {}).map(([k, v]) => ({ p: v.priority, k: `IPO ${k}`, t: v.group, e: v.hit2x })),
     ...Object.entries(rules.priority || {}).map(([k, v]) => ({ p: Number(k), k: 'Next Bull', t: v.group, e: v.evidence })),
     rules.sme && { p: rules.sme.priority, k: 'SME', t: rules.sme.group, e: rules.sme.hit2x },
@@ -45,7 +47,7 @@ function Rules({ rules, ladder }) {
       <div className="table-wrap"><table>
         <thead><tr><th>Order</th><th className="left">Setup</th><th className="left">Rule</th><th className="left">Record</th></tr></thead>
         <tbody>{rows.map((r) => (
-          <tr key={r.k + r.p} className="static"><td><b>{r.second ? '2nd' : r.p === 0 ? 'Must' : `P${r.p}`}</b></td><td className="left">{r.k}</td>
+          <tr key={r.k + r.p} className="static"><td><b>{r.second ? '2nd' : /above/.test(r.k) ? '₹200+' : r.p === 0 ? 'Must' : r.p === 7 ? 'Skip' : `P${r.p}`}</b></td><td className="left">{r.k}</td>
             <td className="left wrap">{r.t}</td><td className="left wrap">{r.e}</td></tr>))}</tbody>
       </table></div>
       <ul style={{ marginTop: 12 }}>
@@ -96,8 +98,8 @@ export default function SignalLedger({ onOpen }) {
   const columns = [
     { key: 'n', label: '#', render: (r, i) => <span className="mut">{r.queue_rank && view === 'queue' && source === 'any' ? r.queue_rank : i + 1}</span> },
     { key: 'sym', label: 'Stock', left: true, value: (r) => r.symbol, render: (r) => <Sym symbol={r.symbol} sub={r.industry || r.sector || r.source_label} onOpen={onOpen}><Tags r={r} /></Sym> },
-    { key: 'pri', label: 'Order', title: 'buying order: must buys, then P1; 2nd = second list; BR = bear reversal', value: (r) => -r.priority,
-      render: (r) => <><b>{r.priority_label || `P${r.priority}`}</b> <LedgerGrade r={r} /></> },
+    { key: 'pri', label: 'Order', title: 'buying order: must buys, then P1 to P6; 2nd = second list; ₹200+ = Next Bull above ₹200, never queued; BR = bear reversal; Skip = failed a safety check, do not buy', value: (r) => -r.priority,
+      render: (r) => <>{!isSkip(r) && <b>{r.priority_label || `P${r.priority}`} </b>}<LedgerGrade r={r} /></> },
     { key: 'score', label: 'Score', title: 'the scan\'s own score; only Next Bull has a pass mark (50)', value: (r) => r.rank_score,
       render: (r) => <Score value={r.rank_score} cut={r.board === 'main' ? 50 : null} title={r.leader_note} /> },
     { key: 'first', label: 'First signal', value: (r) => r.first_date, render: (r) => <span title={`${r.first_signal_age_sessions} sessions ago`}>{r.first_date} <span className="mut">₹{fmtNum(r.first_price, 1)}</span></span> },

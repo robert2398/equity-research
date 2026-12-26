@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { ResponsiveContainer, BarChart, Bar, Cell, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine } from 'recharts';
 import { fetchFundamentals } from '../api.js';
 import { DataTable, Fold, Section, cx, niceDate } from './ui.jsx';
+import { skipReasons } from '../chart/known.js';
 
 const n1 = (v) => (v == null ? '–' : v.toLocaleString('en-IN', { maximumFractionDigits: Math.abs(v) < 10 ? 1 : 0 }));
 const cr = (v) => (v == null ? '–' : `${v < 0 ? '−' : ''}₹${n1(Math.abs(v))} cr`);
@@ -96,7 +97,7 @@ export default function Fundamentals({ symbol, asOf }) {
     <div>
       {asOf && <p className="small">These are today's financials, not those of {niceDate(asOf)}.</p>}
       <div className="panel">
-        {d.skip && <p className="fund-skip"><b>Next Bull says skip this stock:</b> {d.skip.join(', ')}. That rule comes first, whatever the lists below show.</p>}
+        {d.skip && <p className="fund-skip"><b>Next Bull says skip this stock.</b> {skipReasons({ vetoes: d.skip }).join('. ')}. That rule comes first, whatever the lists below show.</p>}
         <h2 className="fund-title">{d.verdict}</h2>
         <p className="small">{d.name}, worth {cr(f.mcap_cr)} at the close of {niceDate(d.price_date)}. Sales and profit are for the {f.period}.</p>
         <div className="fund-lists">

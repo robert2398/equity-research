@@ -24,6 +24,12 @@ export function Section({ title, note, side, children, id }) {
   );
 }
 
+/** Which way a side panel will slide. */
+export function Chevrons({ right }) {
+  return <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d={right ? 'M5 5l5 5-5 5M11 5l5 5-5 5' : 'M15 5l-5 5 5 5M9 5l-5 5 5 5'} /></svg>;
+}
+
 export function Pill({ tone = 'grey', title, children }) {
   return <span className={`pill ${tone}`} title={title}>{children}</span>;
 }

@@ -96,7 +96,10 @@ delisted before 2024 have no cap, so these comparisons are made on the known-cap
 IPO breakout (rules A, H, R) in a company of ₹150 crore or less trading ₹5 lakh or more a day, or a Next Bull A+/A with a
 leader score of 70 or more once the ladder is at prove it or confirmed. 16% reached 5x against 6% of the other signals
 (2016-26), and 22% lost over 30%. It leads the ledger queue for 20 sessions and has its own page. Test:
-`python bear_reversal/must_buy_lab.py`; limits: `docs/MUST_BUY_2026-12-26.md`. Rerun the lab to refresh the page's record;
+`python bear_reversal/must_buy_lab.py`; limits: `docs/MUST_BUY_2026-12-26.md`. Next Bull signals **above ₹200** that meet
+the same leader rule on the day they fire have their own group on that page (`signal_ledger.write_above`,
+`ui_data/signal_ledger_above.json`): you can record a purchase, but they are never must buys and never queued. In 2016-24
+9% of 65 reached 5x against 15% of 74 cheaper ones, and buying them with the queue lowered a 20-stock book's return. Rerun the lab to refresh the page's record;
 the daily run does not.
 
 **Signal ledger (Signal Ledger tab, `signal_ledger.py`).** The daily list flickers: a name's median streak is 3 sessions, 68% come back within 20 sessions, and about 9 genuinely new names arrive a month. So the ledger tracks *episodes*. An episode starts on the first signal after 60 quiet sessions and stays live 60 sessions after the last one.
@@ -294,7 +297,10 @@ into 2020-22 (post-covid run + 2022 washout) and 2023-24 (the 2023 run); 2025 en
 - **What made Next Bull trades pay** (`reports/NEXT_BULL_LAB.md`, kept only if it held in
   2016-19 AND 2020-24): the bull clock gate (washout / early bull) first; then vetoes, which
   beat fundamentals as buy filters. Hard vetoes: turnover ≥ ₹15cr, promoters cutting > 2pp
-  in a year, institutions < 2%. Soft: loss-making, 3 years of negative cash flow. Boosters:
+  in a year (newest public quarter against the same quarter a year earlier, `screener_fund.one_year`),
+  institutions < 2% (newest public quarter). A stock that fails only on fundamentals (one of the last two, a
+  leader score under 50, or an SME with promoters under 50%) stays in every table marked "skip" with the
+  reason, after the clean ones, and never enters the queue unless you mark it wait yourself. Soft: loss-making, 3 years of negative cash flow. Boosters:
   tight 10-day range ≤ 12%, sales growth ≥ 20%. Fundamentals as buy filters (low P/E, P/S,
   P/B, low debt, ROCE) helped only in 2020-24. Waiting for a better entry did not help.
 - **Grade on Next Bull Watch:** A+ / A = take (lab: median trade +38–45%, +52–59% a year

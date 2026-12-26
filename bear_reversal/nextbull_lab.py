@@ -60,9 +60,11 @@ def _ratio(a, b):
 
 
 def fund_features(X: pd.DataFrame) -> pd.DataFrame:
-    """Fundamentals known on each signal day (latest public fiscal year vs the one before)."""
-    from screener_fund import KNOWN_LAG, load_store
-    F = load_store(sorted(X["symbol"].unique()))
+    """Fundamentals known on each signal day (latest public fiscal year vs the one before). Changes in who
+    owns the company run from the latest public reading back exactly one year."""
+    from screener_fund import KNOWN_LAG, load_owners, load_store, one_year
+    syms = sorted(X["symbol"].unique())
+    F, owners = load_store(syms), load_owners(syms)
     out = []
     by = {s: g.sort_values("period_end") for s, g in F.groupby("symbol")} if len(F) else {}
     for r in X.itertuples():
@@ -104,15 +106,14 @@ def fund_features(X: pd.DataFrame) -> pd.DataFrame:
                     "pe": _ratio(mcap, g_("np")), "ps": _ratio(mcap, g_("sales")), "pb": _ratio(mcap, eqres),
                 }
             if len(shp) >= 1:
-                s0 = shp.iloc[-1]
-                s1 = shp[shp["period_end"] <= s0["period_end"] - pd.Timedelta(days=300)]
-                s1 = s1.iloc[-1] if len(s1) else None
-                row.update(prom=s0["prom"], inst=(s0.get("fii") or 0) + (s0.get("dii") or 0),
-                           prom_chg=(s0["prom"] - s1["prom"]) if s1 is not None else np.nan,
-                           inst_chg=((s0.get("fii") or 0) + (s0.get("dii") or 0)
-                                     - (s1.get("fii") or 0) - (s1.get("dii") or 0)) if s1 is not None else np.nan,
-                           holders_g=_ratio(s0.get("holders", np.nan), s1.get("holders", np.nan)) - 1
-                           if s1 is not None else np.nan)
+                own = owners[r.symbol]
+                own = own[(own.index + pd.Timedelta(days=KNOWN_LAG) <= r.date) & own["prom"].notna()]
+                now, ago = one_year(own["prom"])
+                inst, inst_ago = one_year(own["funds"])
+                # both from the newest public quarter: the yearly table drops it once a newer page is saved
+                row.update(prom=own["prom"].iloc[-1], inst=own["funds"].iloc[-1],
+                           prom_chg=now - ago, inst_chg=inst - inst_ago,
+                           holders_g=_ratio(*one_year(own["holders"].dropna())) - 1)
         out.append(row)
     return pd.concat([X.reset_index(drop=True), pd.DataFrame(out)], axis=1)
 
@@ -240,8 +241,9 @@ def run() -> dict:
 # Chosen from the tables above (2016-26 trades): the bull clock is the gate; HARD vetoes passed
 # the veto test on all signals AND on signals in a washout / early bull; SOFT vetoes passed it
 # on all signals only; BOOSTERS were kept on all signals (tight range: also on the clock subset).
+CROWDED = "turnover ≥ ₹15cr (crowded)"         # the one hard veto that is not about the company's figures
 HARD_VETOES = {
-    "turnover ≥ ₹15cr (crowded)": lambda d: d["turnover_cr"] >= 15,
+    CROWDED: lambda d: d["turnover_cr"] >= 15,
     "promoters cut stake > 2pp in a year": lambda d: d["prom_chg"] < -2,
     "institutions < 2%": lambda d: d["inst"] < 2,
 }

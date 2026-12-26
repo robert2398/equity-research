@@ -32,6 +32,7 @@ SIZE_MAX_CR = 150.0          # company size on the signal day; every cut from 10
 TRADED_MIN_CR = 0.05         # Rs 5 lakh: median traded value of the last 60 sessions
 LEADER_MIN = 70.0
 LEADER_RUNGS = ("PROVE IT", "CONFIRMED")
+ABOVE_QUIET = 60             # a signal above Rs 200 is new only if the stock had none under it for 60 sessions
 SME_RUNGS = ("WASHOUT", "ATTEMPT", "PROVE IT", "CONFIRMED")   # where the ladder allows new positions
 IPO_LANES = ("A", "H", "R")  # SME-board IPO rules; B is main board
 OPEN_SESSIONS = 20           # bought up to 20 sessions late, must buys did as well as on day one
@@ -40,6 +41,7 @@ RULE = {
            f"₹{TRADED_MIN_CR * 100:.0f} lakh or more traded a day, market ladder not in mature bull or neutral",
     "main": f"Next Bull grade A+ or A with a leader score of {LEADER_MIN:.0f} or more, "
             "once the market ladder is at prove it or confirmed",
+    "above": "the Next Bull signal and the same leader rule, at a share price above ₹200",
     "open_sessions": OPEN_SESSIONS, "size_max_cr": SIZE_MAX_CR, "traded_min_cr": TRADED_MIN_CR,
     "leader_min": LEADER_MIN}
 
@@ -79,19 +81,33 @@ def check_leader(grade, leader, rung) -> list[str]:
     return miss
 
 
+def fresh_above(cheap: np.ndarray, t: int, j: int) -> bool:
+    """Is a signal above Rs 200 on session t new, or did stock j already signal at a price up to Rs 200
+    (cheap: session x stock) in the ABOVE_QUIET sessions before? Then it is on the Next Bull list already."""
+    return not cheap[max(0, t - ABOVE_QUIET):t, j].any()
+
+
 def label(ep: dict, rung: str | None) -> dict:
     """must_buy, must_why and must_miss for one ledger episode, from the facts of its signal day:
     first_grade / first_leader (Next Bull), size_cr / traded_cr (SME, IPO), and the ladder rung
     on that day. must_miss is None for setups that can never qualify (main-board IPOs, stocks that
-    left the SME board, bear reversals, repeats and breakouts the scan itself rejected)."""
+    left the SME board, bear reversals and repeats).
+
+    A Next Bull signal above Rs 200 (above_200) is judged by the same rule but is never a must buy:
+    must_above puts it in its own group on the Must Buy page, outside the queue. Those reached 5x less
+    often than the cheaper ones and took their slots in a 20-stock book (must_buy_lab.py)."""
     board = ep.get("board", "main")
     if board == "main":
         miss = check_leader(ep.get("first_grade"), ep.get("first_leader"), rung)
         why = (f"leader score {ep['first_leader']:.0f}, grade {ep['first_grade']}, market at {rung.lower()}"
                if not miss else None)
-    elif (board == "sme" and not ep.get("migrant") and not ep.get("repeat_signal") and not ep.get("low_promoter")) or (
+        if ep.get("above_200"):
+            return {"must_buy": False, "must_above": not miss, "must_why": why, "must_miss": miss}
+    elif (board == "sme" and not ep.get("migrant") and not ep.get("repeat_signal")) or (
             board == "ipo" and ep.get("ipo_board") == "SME" and ep.get("ipo_tier") in IPO_LANES):
         miss = check_small(ep.get("size_cr"), ep.get("traded_cr"), rung)
+        if ep.get("low_promoter"):
+            miss.append(f"promoters hold {ep['prom']:.0f}%, under 50%")
         why = f"small company, ₹{ep['size_cr']:.0f} crore, {_money(ep['traded_cr'])} traded a day" if not miss else None
     else:
         return {"must_buy": False, "must_why": None, "must_miss": None}

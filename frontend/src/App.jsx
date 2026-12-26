@@ -19,6 +19,7 @@ import MustBuy from './tabs/MustBuy.jsx';
 import BullStart from './tabs/BullStart.jsx';
 import Sme from './tabs/Sme.jsx';
 import Evidence from './tabs/Evidence.jsx';
+import { Chevrons } from './components/ui.jsx';
 
 const SECTIONS = [
   ['Daily', [['today', 'Today'], ['start', 'Bull Start'], ['must', 'Must Buy'], ['ledger', 'Ledger']]],
@@ -55,6 +56,7 @@ export default function App() {
   const [focus, setFocus] = useState(null);   // symbol chosen anywhere -> Detail
   const [asOf, setAsOf] = useState(null);     // replay week context for Detail
   const [from, setFrom] = useState(null);     // list tab the chart was opened from (kept mounted)
+  const [menu, setMenu] = useState(() => { try { return localStorage.getItem('menu') !== '0'; } catch { return true; } });
   const listScroll = useRef(0);
   const restoreScroll = useRef(null);
   const now = useRef({});
@@ -138,12 +140,21 @@ export default function App() {
       default: return null;
     }
   };
+  const toggleMenu = () => {
+    try { localStorage.setItem('menu', menu ? '0' : '1'); } catch { /* private window: works, not remembered */ }
+    setMenu(!menu);
+  };
   const mounted = tab === 'detail' && from ? [from, 'detail'] : [tab];
 
   return (
     <div className="app">
-      <aside className="sidebar">
-        <div className="logo">Equity Research<small>NSE multibagger scans</small></div>
+      <aside className={`sidebar ${menu ? '' : 'closed'}`}>
+        <div className="side-top">
+          {menu && <div className="logo">Equity Research<small>NSE multibagger scans</small></div>}
+          <button type="button" className="side-toggle" onClick={toggleMenu} aria-expanded={menu}
+            title={menu ? 'Hide the menu' : 'Show the menu'} aria-label={menu ? 'Hide the menu' : 'Show the menu'}><Chevrons right={!menu} /></button>
+        </div>
+        {menu && <>
         <Jump index={bundle?.stocks_index} onOpen={openStock} />
         <nav className="nav" aria-label="Pages">
           {SECTIONS.map(([section, items]) => (
@@ -158,6 +169,7 @@ export default function App() {
         </nav>
         <div className="side-foot">Prices to <b>{health?.as_of || bundle?.as_of || (error ? 'unavailable' : '…')}</b>
           {oldPrices && <><br />Market pages to <b className="neg">{bundle.as_of}</b></>}</div>
+        </>}
       </aside>
       <main className="main">
         {mounted.map((id) => (

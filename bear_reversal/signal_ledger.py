@@ -73,6 +73,7 @@ IPO_MARKET = HERE / "ui_data" / "signal_ledger_ipo.json"
 IPO_PREFIX = "IPO."
 BEAR_MARKET = HERE / "ui_data" / "signal_ledger_bear.json"
 BEAR_PREFIX = "BEAR."
+ABOVE_MARKET = HERE / "ui_data" / "signal_ledger_above.json"   # Next Bull signals above Rs 200 (write_above)
 USER = HERE / "state" / "signal_ledger.json"
 LADDER = HERE / "ui_data" / "market_ladder.json"   # market_ladder.py: position size by market rung
 QUIET = 60          # sessions without a signal before a new episode can start
@@ -121,12 +122,16 @@ _lock = threading.Lock()
 
 def _priority(ep: dict) -> int:
     board = ep.get("board", "main")
+    if ep.get("low_promoter"):                        # like grade X: listed, never a buy
+        return GRADE_PRIORITY["X"]
     if board == "sme":
         return SECOND_PRIORITY if ep.get("migrant") else SME_PRIORITY
     if board == "ipo":
         return IPO_PRIORITY.get(ep.get("ipo_tier"), IPO_PRIORITY["B"])
     if board == "bear":
         return BEAR_PRIORITY
+    if ep.get("above_200"):                           # its own group on the Must Buy page, never queued
+        return GRADE_PRIORITY["X"] if ep.get("grade") == "X" else SECOND_PRIORITY
     pri = GRADE_PRIORITY.get(ep.get("grade"), UNGRADED)
     if pri in (2, 3):
         from leader_score import LEADER_MIN
@@ -306,6 +311,43 @@ def write_market(panel, i: int | None = None) -> Path:
         "episodes": eps})
 
 
+def write_above(panel, i: int | None = None) -> Path:
+    """Next Bull signals priced above Rs 200, for their own group on the Must Buy page: those that met every
+    must-buy rule on the day they fired, and in `near` the recent ones that missed exactly one. The ladder
+    must be written first. They keep their own file, so the Next Bull signals and the queue never change."""
+    from bagger_lab import SMALL_CAP
+    from must_buy import LEADER_RUNGS, OPEN_SESSIONS, fresh_above, label
+    from market_ladder import states_since
+    cheap, q = panel.signal_matrix().to_numpy(), panel.signal_parts()
+    i = len(panel.dates) - 1 if i is None else i
+    above = (q["eligible"] & q["accel_ok"] & q["rs_ok"] & ~q["price_ok"]).to_numpy()
+    eps, first = _episodes(above[:i + 1], panel._rs126.to_numpy()[:i + 1], panel.c, panel.c_raw, panel.mcap,
+                           panel.dates, panel.close.columns, panel.symbol.to_numpy(), i, "main", SMALL_CAP)
+    lad, rung = _load_ladder(), {}
+    for e in eps:
+        rung[e["id"]] = next(iter(states_since(lad, e["first_date"]) if lad else []), None)
+    eps = [dict(e, above_200=True, queue_current=False) for e in eps
+           if fresh_above(cheap, e["start"] + first, panel.close.columns.get_loc(e["key"]))
+           and (rung[e["id"]] in LEADER_RUNGS or i - e["start"] - first <= OPEN_SESSIONS)]
+    _grade_episodes(panel, eps, first, i)
+    got = {e["id"]: label(e, rung[e["id"]]) for e in eps}
+    near = [{**{k: v for k, v in e.items() if k not in ("close", "raw", "start")}, "must_miss": got[e["id"]]["must_miss"],
+             "last_price": e["raw"][-1], "first_signal_age_sessions": i - e["start"] - first,
+             "ret_since_signal": _r(panel.c[i, panel.close.columns.get_loc(e["key"])] / e["close"][0] - 1, 4)}
+            for e in eps if len(got[e["id"]]["must_miss"]) == 1 and i - e["start"] - first <= OPEN_SESSIONS]
+
+    def prices(old, b0):
+        if old["key"] not in panel.close.columns:
+            return None
+        j = panel.close.columns.get_loc(old["key"])
+        return panel.c[b0:i + 1, j], panel.c_raw[b0:i + 1, j]
+    eps, first = keep_decided(ABOVE_MARKET, [e for e in eps if got[e["id"]]["must_above"]], first,
+                              panel.dates[:i + 1], prices)
+    return _write(ABOVE_MARKET, {"as_of": str(panel.dates[i].date()),
+                                 "dates": [str(d.date()) for d in panel.dates[first:i + 1]],
+                                 "episodes": eps, "near": near})
+
+
 def write_sme_market(as_of=None) -> Path:
     """One SME episode per qualifying breakout, using the Candidates buy rule."""
     import pandas as pd
@@ -394,8 +436,7 @@ def _sme_breakout_episodes(w: dict, clk=None) -> tuple[list[dict], int]:
             ep["quality_score"] = sr["quality_score"]
             ep["prom"] = sr.get("prom")
             if sr.get("prom") is not None and sr["prom"] < PROM_MIN:
-                ep["queue_current"] = False
-                ep["on_list_today"] = False
+                ep["queue_current"] = False           # listed with the reason, never queued
                 ep["low_promoter"] = True
     first = min((e["start"] for e in eps), default=i)
     for ep in eps:
@@ -653,7 +694,8 @@ def set_settings(patch: dict) -> dict:
 def _load_markets() -> list[dict]:
     """Each strategy keeps its own market file and signal dates."""
     out = []
-    for board, p in (("main", MARKET), ("sme", SME_MARKET), ("ipo", IPO_MARKET), ("bear", BEAR_MARKET)):
+    for board, p in (("main", MARKET), ("sme", SME_MARKET), ("ipo", IPO_MARKET), ("bear", BEAR_MARKET),
+                     ("above", ABOVE_MARKET)):
         if p.exists():
             out.append({**json.loads(p.read_text(encoding="utf-8")), "board": board})
     if not out:
@@ -802,13 +844,16 @@ def view() -> dict:
                              and shown in OPEN)
             in_queue = in_queue or (must_open and shown == "NEW")
             comments = _comments(ue)
-            row.update(**must, must_open=must_open, rung_first=rung[0] if rung else None,
+            # above Rs 200: the same rule and the same 20 sessions, in its own group and never queued
+            above_open = bool(must.get("must_above") and ep.get("grade") != "X" and 0 <= age <= OPEN_SESSIONS
+                              and shown in OPEN)
+            row.update(**must, must_open=must_open, above_open=above_open, rung_first=rung[0] if rung else None,
                        best_since_signal=_r(max(close) / close[0] - 1, 4) if close else None)
             row.update(board=board, sme=board == "sme", status=status, shown_status=shown,
-                       source_label={"main": "Next Bull", "sme": "SME buy", "ipo": "IPO", "bear": "Bear reversal"}[board],
-                       priority_label="Must" if top else "BR" if board == "bear"
+                       source_label="Next Bull above ₹200" if ep.get("above_200") else {"main": "Next Bull", "sme": "SME buy", "ipo": "IPO", "bear": "Bear reversal"}[board],
+                       priority_label="Must" if top else "BR" if board == "bear" else "₹200+" if ep.get("above_200")
                        else "2nd" if _second_list(ep) else f"P{pri}",
-                       second_list=_second_list(ep) and not must["must_buy"],
+                       second_list=_second_list(ep) and not must["must_buy"] and not ep.get("low_promoter"),
                        note=ue.get("note", ""),
                        comments=comments, note_updated_at=ue.get("note_updated_at"),
                        first_signal_age_sessions=age, in_queue=in_queue,
@@ -851,6 +896,7 @@ def view() -> dict:
             "ladder": None if lad is None else {k: v for k, v in lad.items() if k != "history"},
             "counts": {"queue": len(queue), "holdings": len(holdings),
                        "must": sum(1 for r in rows if r["must_open"]),
+                       "above": sum(1 for r in rows if r["above_open"]),
                        "topup": sum(1 for r in rows if r["in_topup"]),
                        "queue_by_source": {board: sum(r["board"] == board for r in queue)
                                            for board in ("main", "sme", "ipo", "bear")},
@@ -862,13 +908,16 @@ def view() -> dict:
                        "ipo": sum(1 for r in rows if r["board"] == "ipo"),
                        "bear": sum(1 for r in rows if r["board"] == "bear"),
                        "episodes": len(rows)},
+            "above_near": next((x.get("near") or [] for x in markets if x["board"] == "above"), []),
             "rows": rows}
 
 
 if __name__ == "__main__":
     from bagger_data import load
     from bagger_lab import Panel
-    write_market(Panel(load()))
+    p = Panel(load())
+    write_market(p)
+    write_above(p)
     write_sme_market()
     v = view()
     c = v["counts"]

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { fetchLedger, fmtNum, fmtPct } from '../api.js';
+import { skipReasons } from '../chart/known.js';
 import { DecideModal, LedgerButton, MustTag, SizePill, ledgerEpisode, signed } from '../components/LedgerDecide.jsx';
 import { DataTable, Fold, MarketBar, PageHead, Pill, Score, Section, Stat, Sym, traded } from '../components/ui.jsx';
 
@@ -22,12 +23,15 @@ export default function Sme({ bundle, onOpen }) {
     <Sym symbol={r.symbol} sub={r.lane === 'M' ? 'moved to the main board' : null} onOpen={onOpen}>
       {r.breakout_date && <MustTag r={ledgerEpisode(ledger, r.symbol, 'sme')} />}
       {r.must_ready && <Pill tone="hi" title="a breakout here would be a must buy">if it breaks out: must buy</Pill>}
+      {r.status === 'BASING' && r.low_promoter && <Pill tone="red" title={`${skipReasons(r).join('; ')}. A breakout here would not be a buy.`}>skip</Pill>}
       {!!r.warnings?.length && <Pill tone="amber" title={r.warnings.join(' · ')}>{r.t2t ? 'T2T' : '!'}</Pill>}</Sym>) };
   const tv = { key: 'tv', label: 'Traded a day', title: 'median of 60 sessions: how much you can realistically buy', value: (r) => r.turnover_cr,
     render: (r) => <span className={r.turnover_cr < 0.1 ? 'neg' : ''}>{traded(r.turnover_cr)}</span> };
   const size = { key: 'size', label: 'Company size', title: 'shares outstanding times the close; must buys are ₹150 crore or less', value: (r) => r.size_cr,
     render: (r) => traded(r.size_cr) };
   const rs = { key: 'rs', label: 'Rank in SMEs', title: '6-month return rank among eligible SME stocks', value: (r) => r.rs_sme, render: (r) => (r.rs_sme != null ? Math.round(r.rs_sme) : '–') };
+  const held = { key: 'p', label: 'Promoters', title: 'what the promoters own; the rule buys at 50% or more', value: (r) => r.prom,
+    render: (r) => (r.prom != null ? <span className={r.low_promoter ? 'neg' : ''}>{Math.round(r.prom)}%</span> : '–') };
   const px = { key: 'px', label: 'Close ₹', value: (r) => r.close, render: (r) => fmtNum(r.close, 1) };
 
   return (
@@ -41,9 +45,10 @@ export default function Sme({ bundle, onOpen }) {
         <Stat label="Close to a breakout" value={buy.basing.length} note="within 10% of the 1-year high" />
       </div>
 
-      <Section title="Breakouts" note="Best score first. SMEs trade in lots and can be hard to leave, so check the daily traded value.">
+      <Section title="Breakouts" note="Best score first; stocks with promoters under 50% are marked skip. SMEs trade in lots and can be hard to leave, so check the daily traded value.">
         <DataTable rows={buy.signals} rowKey={(r) => r.symbol} onRow={open} limit={20} none="No breakouts in the last 10 sessions." columns={[
-          { key: 'st', label: 'Rule says', left: true, render: (r) => <span title={r.why_not || undefined}><Pill tone={TONE[r.status]}>{NAME[r.status] || r.status.toLowerCase()}</Pill>
+          { key: 'st', label: 'Rule says', left: true, render: (r) => <span title={r.why_not || undefined}>{r.low_promoter && r.status === 'BREAKOUT' ? <Pill tone="red">skip</Pill>
+            : <Pill tone={TONE[r.status]}>{NAME[r.status] || r.status.toLowerCase()}</Pill>}
             {r.status === 'BUY' && <> <SizePill r={r} /></>}</span> },
           stock,
           { key: 'score', label: 'Score', title: 'tight base, not extended, breakout volume, promoter holding, balance sheet', value: (r) => r.score, render: (r) => <Score value={r.score} cut={null} /> },
@@ -53,15 +58,15 @@ export default function Sme({ bundle, onOpen }) {
             render: (r) => <span className={r.vs_pivot >= 0 ? 'pos' : 'neg'}>{signed(r.vs_pivot)}</span> },
           { key: 'v', label: 'Volume', title: 'breakout-day volume against its 50-day median (needs 2x)', value: (r) => r.vratio, render: (r) => `${r.vratio}x` },
           size, tv,
-          { key: 'p', label: 'Promoters', value: (r) => r.prom, render: (r) => (r.prom != null ? `${Math.round(r.prom)}%` : '–') },
+          held,
           buy.signals.some((r) => r.why_not || r.status === 'SECOND') && { key: 'why', label: 'Why it is not a buy', left: true, wrap: true, render: (r) => r.why_not || (r.status === 'SECOND' ? 'second-list setup: for free slots only' : '') },
           act].filter(Boolean)} />
       </Section>
 
       <Section title="Close to a breakout" note="Listed over a year and just under the 1-year high. A close above it on 2x volume makes it a signal.">
-        <DataTable rows={buy.basing} rowKey={(r) => r.symbol} onRow={open} limit={10} columns={[stock,
+        <DataTable rows={buy.basing} rowKey={(r) => r.symbol} onRow={open} limit={20} columns={[stock,
           { key: 'g', label: 'To go', value: (r) => -r.to_pivot, render: (r) => signed(r.to_pivot, 1) },
-          { key: 'pv', label: 'Breakout level ₹', value: (r) => r.pivot, render: (r) => fmtNum(r.pivot, 1) }, px, size, tv, rs]} />
+          { key: 'pv', label: 'Breakout level ₹', value: (r) => r.pivot, render: (r) => fmtNum(r.pivot, 1) }, px, size, tv, held, rs]} />
       </Section>
 
       <Section title="Strongest SMEs" note={`Research list, not buys. ${sm.eligible} eligible stocks.`}>

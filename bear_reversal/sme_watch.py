@@ -188,11 +188,23 @@ def score_breakouts(rows: list[dict]) -> list[dict]:
     return rows
 
 
+def promoters(symbols: list[str], day) -> dict[str, float]:
+    """{symbol: promoter holding in % public on `day`}, for the companies on file. No network."""
+    if not symbols:
+        return {}
+    try:
+        from nextbull_lab import fund_features
+        F = fund_features(pd.DataFrame({"symbol": symbols, "close": 100.0, "date": pd.Timestamp(day)}))
+        return {s: float(p) for s, p in zip(F["symbol"], F["prom"]) if pd.notna(p)} if "prom" in F else {}
+    except Exception:                                 # listed without the figure, never lost
+        return {}
+
+
 def buys(w: dict, i: int, clock_now: str, clk: pd.Series, max_names: int = 15,
          ladder: dict | None = None) -> dict:
     """Breakouts of the last FRESH sessions (BUY when the clock qualifies and promoter >= 50%
     if on file) and seasoned names basing within 10% below their pivot, as of session i. Ranked
-    by V2 SME Quality Score (0-100)."""
+    by V2 SME Quality Score (0-100). low_promoter rows are marked and always listed, never a BUY."""
     from market_ladder import slim, stage_for
     from must_buy import add_size, small_facts
     size = stage_for("sme", ladder)
@@ -252,11 +264,11 @@ def buys(w: dict, i: int, clock_now: str, clk: pd.Series, max_names: int = 15,
         ok = ok_clock and not low_prom
         why = (f"closed {-vs:.0%} back below the pivot — beyond {SLIP_MAX:.0%} the rule is untested "
                f"(never seen 2020-24; the 3 cases in 2025 lost ~73% in a year)" if failed
-               else (f"promoter holding {prom:.0f}% < {PROM_MIN:.0f}% (V2 quality filter)" if low_prom and ok_clock
+               else (f"promoters hold {prom:.0f}%, under {PROM_MIN:.0f}%" if low_prom and ok_clock
                      else None if ok else f"bull clock {clock_now} — the rule is tested only in "
                                           f"{' / '.join(x.lower() for x in BUY_CLOCK)}"))
         r["status"] = "FAILED" if failed else "BREAKOUT" if not ok else "SECOND" if r["lane"] == "M" else "BUY"
-        r["why_not"] = why
+        r["why_not"], r["low_promoter"] = why, low_prom
         if size and r["status"] == "BUY":
             r.update(size)
     order = {"BUY": 0, "SECOND": 1, "BREAKOUT": 2, "FAILED": 3}
@@ -278,11 +290,16 @@ def buys(w: dict, i: int, clock_now: str, clk: pd.Series, max_names: int = 15,
         recent = bool((f["breakout"][sym].to_numpy() & good.to_numpy())[max(0, i - 59):i + 1].any())
         add_size(basing[-1], facts, sym, dates[i], rung,
                  not m_i[sym] and not recent and clock_now in BUY_CLOCK)
+    prom = promoters([r["symbol"] for r in basing], dates[i])
+    for r in basing:
+        r["prom"] = _num(prom.get(r["symbol"], np.nan), 1)
+        r["low_promoter"] = r["prom"] is not None and r["prom"] < PROM_MIN
+        r["must_ready"] = r["must_ready"] and not r["low_promoter"]
     basing.sort(key=lambda r: (r["to_pivot"], -(r["rs_sme"] or 0)))
     return {"clock": clock_now, "clock_ok": clock_now in BUY_CLOCK, "fresh": FRESH,
             "ladder": slim(ladder),
-            "signals": rows[:max_names],
-            "basing": basing[:max_names] + [b for b in basing[max_names:] if b["must_ready"]],
+            "signals": rows[:max_names] + [r for r in rows[max_names:] if r["low_promoter"]],
+            "basing": basing[:max_names] + [b for b in basing[max_names:] if b["must_ready"] or b["low_promoter"]],
             "lanes": {"S": "on the SME board",
                       "M": f"moved to the main board within {MIGRANT_DAYS} sessions: second list, for free slots only"},
             "rule": f"SME board · listed > 1 year · close above the prior 1-year closing high on >= "

@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { fetchIpoWatch, fetchLedger, fetchMustBuyLab, fmtNum } from '../api.js';
+import { figuresOnly, isSkip, skipReasons } from '../chart/known.js';
 import { DecideModal, STATUS_PILL, signed } from '../components/LedgerDecide.jsx';
-import { ago, mustColumns, setupName, sizeColumn } from '../components/MustBuy.jsx';
+import { ago, mustColumns, setupCell, setupName, sizeColumn } from '../components/MustBuy.jsx';
 import { Bars, DataTable, Fold, MarketBar, PageHead, Pill, Section, Seg, Stat, Sym, traded } from '../components/ui.jsx';
 
 const pct = (v) => (v == null ? '–' : `${Math.round(v * 100)}%`);
@@ -91,6 +92,45 @@ function Limits({ d }) {
   );
 }
 
+const labColumns = (size) => [
+  { key: 'd', label: 'Signal', left: true, value: (r) => r.date, render: (r) => r.date },
+  { key: 's', label: 'Stock', left: true, value: (r) => r.symbol, render: (r) => <b>{r.symbol}</b> },
+  { key: 'k', label: 'Setup', left: true, value: (r) => r.setup, render: (r) => r.setup },
+  size,
+  { key: 'b', label: 'Best in 2 years', value: (r) => r.best, render: (r) => <b className={r.best >= 5 ? 'pos' : ''}>{r.best.toFixed(1)}x</b> },
+  { key: 'top', label: 'Absolute top', title: 'highest close since the buy, no time limit', value: (r) => r.top, render: (r) => (r.top == null ? '–' : <span title={`on ${r.top_date}`}><b className={r.top >= 5 ? 'pos' : ''}>{r.top.toFixed(1)}x</b></span>) },
+  { key: 'y', label: 'After 1 year', value: (r) => r.one_year, render: (r) => signed(r.one_year) },
+  { key: 't', label: 'Trade', title: '50% trailing stop or two years, costs included', value: (r) => r.trade, render: (r) => <span className={r.trade >= 0 ? 'pos' : 'neg'}>{signed(r.trade)}</span> }];
+
+const pastColumns = [
+  { key: 'best', label: 'Best so far', title: 'highest close since the signal', value: (r) => r.best_since_signal, render: (r) => signed(r.best_since_signal) },
+  { key: 'st', label: 'Status', value: (r) => r.shown_status, render: (r) => <Pill tone={STATUS_PILL[r.shown_status]}>{r.shown_status === 'NEW' ? 'undecided' : r.shown_status.toLowerCase()}</Pill> }];
+
+/** Next Bull signals that met every must-buy rule at a share price above ₹200: their own group, never queued. */
+function Above({ rows, near, lab, sessions, onOpen, onDecide }) {
+  const open = rows.filter((r) => r.above_open); const past = rows.filter((r) => !r.above_open);
+  const s = lab?.spans['2016-24']; const names = near.map((r) => r.symbol);
+  return (
+    <Section title="Above ₹200, kept separate" note={<>These met every must-buy rule on the day they fired, but the share price was above ₹200. They are not in the buying queue
+      {s ? <>: {pct(s.above.x5)} of them reached 5x within two years, against {pct(s.cheap.x5)} of the cheaper Next Bull must buys (signals from 2016-24).</> : '.'}</>}>
+      <DataTable rows={open} rowKey={(r) => r.id} onRow={onDecide} columns={mustColumns({ onOpen, onDecide, more: [
+        { key: 'why', label: 'Why', left: true, wrap: true, render: (r) => r.must_why }] })}
+        none={<><b>None fired in the last {sessions} sessions.</b>{names.length > 0 && <> {names.join(', ')} {names.length > 1 ? 'each missed' : 'missed'} one condition; see the next table.</>}</>} />
+      {past.length > 0 && <Fold title={`From the last year, good and bad (${past.length})`}>
+        <DataTable rows={past} rowKey={(r) => r.id} onRow={onDecide} columns={mustColumns({ onOpen, onDecide, past: true, more: pastColumns })} /></Fold>}
+      {s && <Fold title="How they compare with the cheaper ones">
+        <div className="table-panel"><div className="table-wrap"><table>
+          <thead><tr><th className="left">Signals from 2016-24</th><th>Signals</th><th>Doubled</th><th>Reached 3x</th><th>Reached 5x</th><th title="highest close ever since the buy, no time limit">5x at the top</th><th title="50% trailing stop or two years, costs included">Middle trade</th><th>Lost over 30%</th></tr></thead>
+          <tbody>{[['Above ₹200', s.above], ['Next Bull must buys, up to ₹200', s.cheap]].map(([k, v]) => <tr key={k} className="static"><td className="left">{k}</td><td>{v.n}</td>
+            <td>{pct(v.x2)}</td><td>{pct(v.x3)}</td><td>{pct(v.x5)}</td><td>{pct(v.top5 / v.n)}</td><td>{signed(v.middle)}</td><td>{pct(v.lost30)}</td></tr>)}</tbody>
+        </table></div></div></Fold>}
+      {lab?.past.length > 0 && <Fold title={`Every one since 2016 (${lab.past.length})`}>
+        <DataTable rows={lab.past} rowKey={(r) => r.symbol + r.date} onRow={(r) => onOpen(r.symbol)} limit={25}
+          columns={labColumns({ key: 'p', label: 'Price that day', value: (r) => r.price, render: (r) => `₹${fmtNum(r.price, 0)}` })} /></Fold>}
+    </Section>
+  );
+}
+
 /** One place for the strongest signals of every scan (must_buy.py, must_buy_lab.py). */
 export default function MustBuy({ bundle, onOpen, goTab }) {
   const [ledger, setLedger] = useState(null);
@@ -106,8 +146,10 @@ export default function MustBuy({ bundle, onOpen, goTab }) {
   const open = all.filter((r) => r.must_open);
   const past = all.filter((r) => !r.must_open);
   const next = nextUp(ipo, bundle?.candidates?.sme_momentum?.buy);
-  const close = ledger.rows.filter((r) => r.must_miss?.length === 1 && ['NEW', 'WAIT', 'RESEARCHING'].includes(r.status) && !r.failed && r.grade !== 'X'
-    && r.first_signal_age_sessions >= 0 && r.first_signal_age_sessions <= rule.open_sessions && (r.board === 'main' || r.size_cr <= NEAR_SIZE));
+  const seen = (r) => !isSkip(r) || figuresOnly(r);
+  const near = (ledger.above_near || []).filter(seen);          // above ₹200, one condition short
+  const close = [...ledger.rows.filter((r) => r.must_miss?.length === 1 && ['NEW', 'WAIT', 'RESEARCHING'].includes(r.status) && !r.failed && seen(r)
+    && r.first_signal_age_sessions >= 0 && r.first_signal_age_sessions <= rule.open_sessions && (r.board === 'main' || r.size_cr <= NEAR_SIZE)), ...near];
   const good = lab && !lab.error ? lab : null;
   const m = good?.score['Must buy'].All, o = good?.score['Other signals'].All;
   const lad = ledger.ladder;
@@ -145,19 +187,20 @@ export default function MustBuy({ bundle, onOpen, goTab }) {
           stocks are above their 200-day average after a washout. Now it is {pct(lad.breadth200)}.</p>}
       </Section>
 
+      <Above rows={ledger.rows.filter((r) => r.must_above).sort((a, b) => b.first_date.localeCompare(a.first_date))} near={near} lab={good?.above}
+        sessions={rule.open_sessions} onOpen={onOpen} onDecide={setEdit} />
+
       {close.length > 0 && <Section title="Missed by one condition" note="Recent signals that passed everything else. They did not have the must-buy record.">
-        <DataTable rows={close} rowKey={(r) => r.id} onRow={setEdit} limit={8} columns={[
+        <DataTable rows={close} rowKey={(r) => r.id} onRow={(r) => (r.above_200 ? onOpen(r.symbol) : setEdit(r))} limit={8} columns={[
           { key: 'sym', label: 'Stock', left: true, value: (r) => r.symbol, render: (r) => <Sym symbol={r.symbol} sub={r.industry} onOpen={onOpen} /> },
-          { key: 'setup', label: 'Setup', left: true, value: setupName, render: setupName },
+          { key: 'setup', label: 'Setup', left: true, value: setupName, render: setupCell },
           { key: 'fired', label: 'Fired', value: (r) => r.first_date, render: (r) => <>{r.first_date} <span className="mut">{ago(r.first_signal_age_sessions)}</span></> },
           { key: 'ret', label: 'Since signal', value: (r) => r.ret_since_signal, render: (r) => <span className={r.ret_since_signal >= 0 ? 'pos' : 'neg'}>{signed(r.ret_since_signal)}</span> },
-          { key: 'miss', label: 'What was missing', left: true, wrap: true, render: (r) => r.must_miss[0] }]} />
+          { key: 'miss', label: 'What was missing', left: true, wrap: true, render: (r) => (isSkip(r) ? <><Pill tone="red">skip</Pill> {[...skipReasons(r), ...r.must_miss.filter((m) => !/^(grade|promoters) /.test(m))].join('; ')}</> : r.must_miss[0]) }]} />
       </Section>}
 
       <Section title="Must buys of the last year" note="Good and bad, newest first. These are past signals, not today's list.">
-        <DataTable rows={past} rowKey={(r) => r.id} onRow={setEdit} limit={12} none="None in the last year." columns={mustColumns({ onOpen, onDecide: setEdit, past: true, more: [
-          { key: 'best', label: 'Best so far', title: 'highest close since the signal', value: (r) => r.best_since_signal, render: (r) => signed(r.best_since_signal) },
-          { key: 'st', label: 'Status', value: (r) => r.shown_status, render: (r) => <Pill tone={STATUS_PILL[r.shown_status]}>{r.shown_status === 'NEW' ? 'undecided' : r.shown_status.toLowerCase()}</Pill> }] })} />
+        <DataTable rows={past} rowKey={(r) => r.id} onRow={setEdit} limit={12} none="None in the last year." columns={mustColumns({ onOpen, onDecide: setEdit, past: true, more: pastColumns })} />
       </Section>
 
       {good?.to_top && <Section title="From buy to the top" note="How many became baggers: bought at the next open after the signal, measured to the highest close ever since."><ToTop t={good.to_top} /></Section>}
@@ -166,18 +209,12 @@ export default function MustBuy({ bundle, onOpen, goTab }) {
 
       <Section title="Background">
         <Fold title="The rule" open><ul><li><b>Small SME:</b> {rule.sme}.</li><li><b>Next Bull leader:</b> {rule.main}.</li>
+          {rule.above && <li><b>Above ₹200:</b> {rule.above}. Shown in its own group, never queued.</li>}
           <li>The label is fixed on the day a signal fires and never changes afterwards.</li></ul></Fold>
         {good && <Fold title="How far to trust it" open><Limits d={good} /></Fold>}
         {good && <Fold title={`Every must buy since 2016 (${good.past.length})`}>
-          <DataTable rows={good.past} rowKey={(r) => r.symbol + r.date} onRow={(r) => onOpen(r.symbol)} limit={25} columns={[
-            { key: 'd', label: 'Signal', left: true, value: (r) => r.date, render: (r) => r.date },
-            { key: 's', label: 'Stock', left: true, value: (r) => r.symbol, render: (r) => <b>{r.symbol}</b> },
-            { key: 'k', label: 'Setup', left: true, value: (r) => r.setup, render: (r) => r.setup },
-            { key: 'c', label: 'Company size', value: (r) => r.size_cr, render: (r) => traded(r.size_cr) },
-            { key: 'b', label: 'Best in 2 years', value: (r) => r.best, render: (r) => <b className={r.best >= 5 ? 'pos' : ''}>{r.best.toFixed(1)}x</b> },
-            { key: 'top', label: 'Absolute top', title: 'highest close since the buy, no time limit', value: (r) => r.top, render: (r) => (r.top == null ? '–' : <span title={`on ${r.top_date}`}><b className={r.top >= 5 ? 'pos' : ''}>{r.top.toFixed(1)}x</b></span>) },
-            { key: 'y', label: 'After 1 year', value: (r) => r.one_year, render: (r) => signed(r.one_year) },
-            { key: 't', label: 'Trade', title: '50% trailing stop or two years, costs included', value: (r) => r.trade, render: (r) => <span className={r.trade >= 0 ? 'pos' : 'neg'}>{signed(r.trade)}</span> }]} />
+          <DataTable rows={good.past} rowKey={(r) => r.symbol + r.date} onRow={(r) => onOpen(r.symbol)} limit={25}
+            columns={labColumns({ key: 'c', label: 'Company size', value: (r) => r.size_cr, render: (r) => traded(r.size_cr) })} />
         </Fold>}
         <Fold title="Where the market is"><MarketBar phase={ipo?.clock?.phase} ladder={lad} /></Fold>
       </Section>

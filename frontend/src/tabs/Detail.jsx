@@ -1,6 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { fetchStock, fmtPct } from '../api.js';
-import Candles from '../components/Candles.jsx';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { fetchLedger, fetchStock, fmtPct } from '../api.js';
+import StockChart, { typing } from '../chart/StockChart.jsx';
+import { SidePanel, SideTab, SymbolSearch } from '../chart/SidePanel.jsx';
+import { chartLevels, chartMarks, groupFor, groupRows } from '../chart/known.js';
+import { ICON } from '../chart/controls.jsx';
 import Fundamentals from '../components/Fundamentals.jsx';
 import { Seg } from '../components/ui.jsx';
 import {
@@ -8,43 +11,82 @@ import {
 } from 'recharts';
 
 const RS_LABEL = { n500: 'vs Nifty 500', midcap: 'vs Midcap 150', smallcap: 'vs Smallcap 250' };
-const RANGES = ['6M', '1Y', '3Y', '5Y', 'ALL'];
 const VIEWS = [['technicals', 'Technicals'], ['fundamentals', 'Fundamentals']];
 
 // remembered chart preferences (per browser; the chart works without them)
 const pref = (k, dflt) => { try { return localStorage.getItem(`chart:${k}`) || dflt; } catch { return dflt; } };
 const savePref = (k, v) => { try { localStorage.setItem(`chart:${k}`, v); } catch { /* private mode */ } };
 
+// stocks already opened, for ten minutes: going back, or on to the next on the list, is instant
+const opened = new Map();
+function loadStock(symbol, asOf) {
+  const k = `${symbol}|${asOf || ''}`; const had = opened.get(k);
+  if (had && Date.now() - had.at < 6e5) return had.got;
+  const got = fetchStock(symbol, asOf).catch(() => null).then((d) => { if (!d) opened.delete(k); return d; });
+  opened.delete(k); opened.set(k, { at: Date.now(), got });
+  if (opened.size > 40) opened.delete(opened.keys().next().value);
+  return got;
+}
+const NONE = [];
+
 export default function Detail({ bundle, focus, onOpen, asOf, clearAsOf, back = null }) {
-  const [symbol, setSymbol] = useState(focus || 'TECHM');
-  const [input, setInput] = useState(focus || 'TECHM');
+  const symbol = focus || 'TECHM';
   const [data, setData] = useState(null);
+  const [rows, setRows] = useState(NONE);             // the ledger: every signal of the last year and your decisions
+  const [group, setGroup] = useState(() => pref('list', 'holdings'));
+  const [side, setSide] = useState(() => pref('side', window.innerWidth >= 1200 ? '1' : '0') === '1');
   const [view, setView] = useState('technicals');
+  const [full, setFull] = useState(false);
   const [rsKeys, setRsKeys] = useState(['n500']);
   const [rsNorm, setRsNorm] = useState(true);
-  const [tf, setTf] = useState(() => pref('tf', 'D'));
-  const [range, setRange] = useState(() => pref('range', '1Y'));
-  const chooseTf = (v) => { setTf(v); savePref('tf', v); };
-  const chooseRange = (v) => { setRange(v); savePref('range', v); };
+  const shown = data?.symbol || symbol;               // the stock on screen, while the next one loads
+  const page = useRef(null);
+  const over = useRef(false);
+  const pickStock = (s) => { if (s !== symbol) onOpen(s, asOf); };
 
-  useEffect(() => { if (focus) { setSymbol(focus); setInput(focus); } }, [focus]);
+  useEffect(() => { fetchLedger().then((d) => { if (!d.error) setRows(d.rows); }).catch(() => {}); }, []);
   useEffect(() => {
-    setData(null);
-    fetchStock(symbol, asOf, tf).then((d) => setData(d || { error: true, symbol }));
-  }, [symbol, asOf, tf]);
+    let on = true;
+    loadStock(symbol, asOf).then((d) => { if (on) setData(d || { error: true, symbol }); });
+    return () => { on = false; };
+  }, [symbol, asOf]);
+  useEffect(() => { if (rows.length) setGroup((g) => groupFor(rows, symbol, g)); }, [rows, symbol]);
 
-  const suggestions = useMemo(() => {
-    if (!input || input === symbol) return [];
-    const q = input.toUpperCase();
-    return (bundle.stocks_index || []).filter((s) => s.symbol.startsWith(q)).slice(0, 8);
-  }, [input, symbol, bundle]);
+  const list = useMemo(() => groupRows(rows, group), [rows, group]);
+  const place = list.findIndex((r) => r.symbol === symbol);
+  useEffect(() => {                                   // the neighbours on the list, ready before you ask
+    if (!data || data.error || data.symbol !== symbol || !side) return;
+    [place + 1, place - 1].forEach((i) => { if (list[i]) loadStock(list[i].symbol, asOf); });
+  }, [data, place, list, side]);                      // eslint-disable-line react-hooks/exhaustive-deps
 
+  const walk = useRef(null);
+  walk.current = (d) => { const r = list[place < 0 ? 0 : (place + d + list.length) % list.length]; if (r) pickStock(r.symbol); };
+  useEffect(() => {
+    const down = (e) => {
+      if (e.key === 'Escape' && !e.defaultPrevented && !typing(e.target) && !document.querySelector('.tv-pop')) { setFull(false); return; }
+      if ((e.key !== 'ArrowDown' && e.key !== 'ArrowUp') || !over.current || e.ctrlKey || e.altKey || e.metaKey || typing(e.target)
+        || document.querySelector('.modal-backdrop')) return;
+      e.preventDefault(); walk.current(e.key === 'ArrowDown' ? 1 : -1);
+    };
+    const screen = () => setFull(document.fullscreenElement != null);
+    document.addEventListener('keydown', down); document.addEventListener('fullscreenchange', screen);
+    return () => { document.removeEventListener('keydown', down); document.removeEventListener('fullscreenchange', screen); };
+  }, []);
+
+  const index = useMemo(() => {
+    const known = new Map(rows.map((r) => [r.symbol, { symbol: r.symbol, sector: r.industry || r.sector || r.source_label }]));
+    (bundle.stocks_index || []).forEach((s) => known.set(s.symbol, s));
+    return [...known.values()].sort((a, b) => a.symbol.localeCompare(b.symbol));
+  }, [rows, bundle]);
+
+  // a past-date view shows nothing that came later
   const candInfo = useMemo(() => {
+    if (asOf) return null;
     const all = [...(bundle.candidates?.actionable || []), ...(bundle.candidates?.watch || [])];
-    return all.find((c) => c.symbol === symbol) || null;
-  }, [bundle, symbol]);
+    return all.find((c) => c.symbol === shown) || null;
+  }, [bundle, shown, asOf]);
   const setupInfo = useMemo(() =>
-    (bundle.scanner_setups || []).find((s) => s.symbol === symbol) || null, [bundle, symbol]);
+    (!asOf && (bundle.scanner_setups || []).find((s) => s.symbol === shown)) || null, [bundle, shown, asOf]);
 
   const rsRows = useMemo(() => {
     if (!data || !data.rs) return [];
@@ -67,31 +109,18 @@ export default function Detail({ bundle, focus, onOpen, asOf, clearAsOf, back = 
     });
   }, [data, rsKeys, rsNorm]);
 
-  const backBar = back && (
-    <div style={{ marginBottom: 10 }}>
-      <button type="button" className="btn xs" onClick={back.onClick} title="back to the list (or Alt+←)">
-        ← Back to {back.label}</button>
-    </div>
-  );
-  if (!data) return <div>{backBar}<div className="loading">loading {symbol}…</div></div>;
-  if (data.error) return (
-    <div>
-      {backBar}
-      <div className="controls">
-        <input className="search" value={input} onChange={(e) => setInput(e.target.value)}
-          placeholder="symbol e.g. TECHM" onKeyDown={(e) => e.key === 'Enter' && setSymbol(input.toUpperCase())} />
-        <button onClick={() => setSymbol(input.toUpperCase())}>Load</button>
-      </div>
-      <div className="loading">unknown symbol {symbol}</div>
-    </div>);
+  const marks = useMemo(() => chartMarks(rows.filter((r) => r.symbol === shown), asOf), [rows, shown, asOf]);
+  const levels = useMemo(() => (asOf || !data?.last_close ? NONE
+    : chartLevels(rows.filter((r) => r.symbol === shown), candInfo, data.last_close)), [rows, shown, asOf, candInfo, data]);
 
-  const r = data.returns || {};
-
-  return (
-    <div>
-      {backBar}
-      <h1>{data.symbol} <span className="mut small">· {data.sector}</span></h1>
-      <div className="sub">
+  const closes = data?.ohlc?.close || NONE; const n = closes.length;
+  const move = n > 1 ? closes[n - 1] - closes[n - 2] : null;
+  const waiting = !data || data.symbol !== symbol;
+  const head = (
+    <div className="stock-head">
+      {back && !full && <button type="button" className="btn xs" onClick={back.onClick} title="back to the list (or Alt+←)">← Back to {back.label}</button>}
+      <h1>{symbol}</h1>
+      <div className="stock-facts">
         {asOf && (
           <span className="pill amber" style={{ marginRight: 10 }}>
             historical view · data truncated at {asOf}
@@ -99,64 +128,41 @@ export default function Detail({ bundle, focus, onOpen, asOf, clearAsOf, back = 
               color: 'inherit', cursor: 'pointer', textDecoration: 'underline' }}>back to live</button>
           </span>
         )}
-        last close ₹{data.last_close ?? data.ohlc.close[data.ohlc.close.length - 1]} · avg turnover ₹
-        {(data.avg_turnover_20d / 1e7).toFixed(1)}cr (20d) · history from {data.first_date}
+        {waiting ? 'Loading…' : !data.error && <><b>₹{closes[n - 1].toLocaleString('en-IN', { minimumFractionDigits: 2 })}</b>{' '}
+          {move != null && <b className={move >= 0 ? 'pos' : 'neg'}>{move >= 0 ? '+' : '−'}{Math.abs(move).toFixed(2)} ({fmtPct(Math.abs(move) / closes[n - 2], 2)})</b>}
+          <span> {data.sector !== 'UNMAPPED' && `${data.sector} · `}close of {data.dates[n - 1]}</span></>}
       </div>
+      <SymbolSearch index={index} onPick={pickStock} />
+      {!full && <Seg label="What to show" options={VIEWS} value={view} onChange={setView} />}
+    </div>
+  );
+  if (!data) return <div>{head}<div className="loading">Loading {symbol}…</div></div>;
+  if (data.error) return <div>{head}<div className="loading">{waiting ? `Loading ${symbol}…` : `No prices on file for ${symbol}. Check the NSE symbol.`}</div></div>;
 
-      <div className="controls" style={{ position: 'relative' }}>
-        <input className="search" value={input} onChange={(e) => setInput(e.target.value)}
-          placeholder="switch symbol…" onKeyDown={(e) => e.key === 'Enter' && setSymbol(input.toUpperCase())} />
-        <button onClick={() => setSymbol(input.toUpperCase())}>Load</button>
-        {suggestions.length > 0 && (
-          <div className="panel" style={{ position: 'absolute', top: 40, left: 0, zIndex: 5, width: 280 }}>
-            {suggestions.map((s) => (
-              <div key={s.symbol} className="bar-row" onClick={() => { setSymbol(s.symbol); setInput(s.symbol); }}>
-                <span className="sym">{s.symbol}</span><span className="mut small">{s.sector}</span>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
+  const toggleSide = () => { savePref('side', side ? '0' : '1'); setSide(!side); };
+  const toggleFull = () => {                          // fills the window at once, then the screen where the browser allows it
+    setFull(!full);
+    if (!full) page.current?.requestFullscreen?.().catch(() => {});
+    else if (document.fullscreenElement) document.exitFullscreen();
+  };
 
-      <div className="view-tabs"><Seg label="What to show" options={VIEWS} value={view} onChange={setView} /></div>
+  return (
+    <div>
+      {view === 'fundamentals' && head}
       {view === 'fundamentals' ? <Fundamentals symbol={data.symbol} asOf={asOf} /> : <>
-      <div className="grid cards" style={{ marginBottom: 12 }}>
-        <div className="card"><div className="label">1W</div>
-          <div className={r['1w'] >= 0 ? 'value pos' : 'value neg'}>{fmtPct(r['1w'])}</div></div>
-        <div className="card"><div className="label">1M</div>
-          <div className={r['1m'] >= 0 ? 'value pos' : 'value neg'}>{fmtPct(r['1m'])}</div></div>
-        <div className="card"><div className="label">3M</div>
-          <div className={r['3m'] >= 0 ? 'value pos' : 'value neg'}>{fmtPct(r['3m'])}</div></div>
-        <div className="card"><div className="label">1Y</div>
-          <div className={r['1y'] >= 0 ? 'value pos' : 'value neg'}>{fmtPct(r['1y'])}</div></div>
-        {candInfo && (
-          <div className="card"><div className="label">Bear-reversal</div>
-            <div className="value">{candInfo.score}{candInfo.provisional ? '*' : ''}</div>
-            <div className="note">{(candInfo.setups || []).join('+')} · {candInfo.state}</div></div>
-        )}
-        {setupInfo && (
-          <div className="card"><div className="label">Scanner setup</div>
-            <div className="value" style={{ fontSize: 14 }}>{setupInfo.setup_type}</div>
-            <div className="note">{setupInfo.freshness} · {setupInfo.trigger_date}</div></div>
-        )}
-      </div>
-
-      <div className="panel">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-          <h2 style={{ margin: 0 }}>{data.tf === 'W' ? 'Weekly' : 'Daily'} candles + moving averages</h2>
-          <div className="controls" style={{ margin: 0 }}>
-            {[['D', 'Daily'], ['W', 'Weekly']].map(([v, label]) => (
-              <button key={v} className={tf === v ? 'active' : ''} onClick={() => chooseTf(v)}>{label}</button>
-            ))}
-            <span className="mut" style={{ margin: '0 4px' }}>|</span>
-            {RANGES.map((v) => (
-              <button key={v} className={range === v ? 'active' : ''} onClick={() => chooseRange(v)}>{v === 'ALL' ? 'All' : v}</button>
-            ))}
-          </div>
+      <div className={`stock-page ${full ? 'full' : ''}`} ref={page}>
+        {head}
+        <div className="stock-work" onMouseEnter={() => { over.current = true; }} onMouseLeave={() => { over.current = false; }}>
+          <StockChart data={data} marks={marks} levels={levels}
+            footer={<span className="tv-source" title={`${data.source}. Volume is traded value ÷ close.`}>End-of-day prices, adjusted for splits and bonuses</span>}
+            tools={<>
+              <button type="button" onClick={toggleFull} title={full ? 'Leave full screen (Esc)' : 'Full screen'} aria-label="Full screen" className={full ? 'on' : ''}>{ICON.full}</button>
+              <button type="button" onClick={toggleSide} title={side ? 'Hide the stock list' : 'Show the stock list'}
+                aria-label="Stock list" aria-pressed={side} className={side ? 'on' : ''}>{ICON.list}</button></>} />
+          {!side && <SideTab onShow={toggleSide} />}
+          {side && <SidePanel onHide={toggleSide} rows={rows} group={group} setGroup={(g) => { savePref('list', g); setGroup(g); }} symbol={symbol} onPick={pickStock}
+            data={data} candidate={candInfo} setup={setupInfo} asOf={asOf} />}
         </div>
-        <Candles data={data} range={range} />
-        <div className="small">{data.source} · prices adjusted for splits/bonuses (today's basis) ·
-          volume = traded value ÷ close</div>
       </div>
 
       <div className="panel" style={{ marginTop: 12 }}>

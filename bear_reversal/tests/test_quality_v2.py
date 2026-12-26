@@ -115,5 +115,41 @@ def test_sme_promoter_filter_demotes_low_promoter_breakout(monkeypatch):
                         lambda X: X.assign(has_fund=True, np=10.0, de=0.5, prom=35.0))
     out = sw.buys(w, BO + 2, "WASHOUT", pd.Series("WASHOUT", index=dates))
     r = out["signals"][0]
-    assert r["status"] == "BREAKOUT" and "promoter" in (r["why_not"] or "")
+    assert r["status"] == "BREAKOUT" and r["why_not"] == "promoters hold 35%, under 50%" and r["low_promoter"]
     assert r["score"] is not None
+    # the page's row limit never drops it, and a base just under its high carries the same mark
+    assert [x["symbol"] for x in sw.buys(w, BO + 2, "WASHOUT", pd.Series("WASHOUT", index=dates), max_names=0)["signals"]] == ["AAA"]
+    (b,) = [x for x in sw.buys(w, BO - 1, "WASHOUT", pd.Series("WASHOUT", index=dates), max_names=0)["basing"] if x["symbol"] == "AAA"]
+    assert b["low_promoter"] and b["prom"] == 35.0 and not b["must_ready"]
+
+
+def test_low_promoter_sme_is_on_its_list_but_never_queued(tmp_path, monkeypatch):
+    from test_sme_buy import BO, _panel
+    import nextbull_lab
+    for name in ("MARKET", "SME_MARKET", "IPO_MARKET", "BEAR_MARKET", "USER", "LADDER"):
+        monkeypatch.setattr(sl, name, tmp_path / f"{name}.json")
+    w = {k: v.iloc[:BO + 3] for k, v in _panel().items()}
+    dates = w["close"].index
+    for prom, queued in ((72.0, True), (47.8, False)):
+        monkeypatch.setattr(nextbull_lab, "fund_features", lambda X, p=prom: X.assign(has_fund=True, np=10.0, de=0.5, prom=p))
+        eps, first = sl._sme_breakout_episodes(w, pd.Series("WASHOUT", index=dates))
+        day = [str(d.date()) for d in dates]
+        sl.MARKET.write_text(json.dumps({"as_of": day[-1], "dates": day, "episodes": []}))
+        sl.SME_MARKET.write_text(json.dumps({"as_of": day[-1], "dates": day[first:], "episodes": eps}))
+        (r,) = sl.view()["rows"]
+        assert r["on_list_today"] and r["in_queue"] is queued and r["priority"] == (4 if queued else 7)
+        assert bool(r.get("low_promoter")) is not queued and not r["second_list"] and not r["must_buy"]
+
+
+def test_next_bull_tables_keep_and_mark_what_fails_only_on_fundamentals():
+    from next_bull_watch import _cap, _mark
+    from nextbull_lab import CROWDED, HARD_VETOES
+    row = lambda s, g, score, *v: {"symbol": s, "grade": g, "leader_score": score, "vetoes": list(v)}   # noqa: E731
+    rows = lambda: [row("GOOD", "A+", 80.0), row("DEAR", "A", 46.3), row("FUNDS", "X", 75.0, "institutions < 2%"),   # noqa: E731
+                    row("CROWD", "X", 90.0, CROWDED), row("BOTH", "X", 90.0, CROWDED, "institutions < 2%"), row("OK", "A", 60.0)]
+    got = {r["symbol"]: (r["skip_why"], r["fund_only"]) for r in _mark(rows(), True)}
+    assert got == {"GOOD": (None, False), "OK": (None, False), "DEAR": (["leader score 46 is under 50"], True),
+                   "FUNDS": (["institutions < 2%"], True), "CROWD": ([CROWDED], False), "BOTH": ([CROWDED, "institutions < 2%"], False)}
+    assert [r["symbol"] for r in _cap(_mark(rows(), True), 1)] == ["GOOD", "DEAR", "FUNDS"]       # the good first, none lost
+    assert not any(r["fund_only"] for r in _mark(rows(), False))          # market filter off: not only fundamentals
+    assert CROWDED in HARD_VETOES

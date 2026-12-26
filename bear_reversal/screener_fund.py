@@ -347,6 +347,42 @@ def load_store(symbols=None) -> pd.DataFrame:
     return pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()
 
 
+OWNERS = ("prom", "fii", "dii", "holders")
+
+
+def load_owners(symbols) -> dict[str, pd.DataFrame]:
+    """{symbol: shareholding by period end}, the yearly and the quarterly table joined. The yearly one keeps
+    only the newest quarter beside its March columns, so alone it has no reading a year before that quarter.
+    `funds` = FIIs + DIIs. A table leaves out a row that is nil throughout, so a blank in the three years of
+    quarters is nil when the row has a figure elsewhere. A row never seen stays unknown, and so does the sum."""
+    out = {}
+    for s in symbols:
+        doc = load_full(s)
+        rows = [r for part in ("annual", "quarterly") for r in (doc or {}).get(part) or []
+                if any(r.get(k) is not None for k in OWNERS)]
+        if rows:
+            f = pd.DataFrame(rows).reindex(columns=["period_end", *OWNERS])
+            f["period_end"] = pd.to_datetime(f["period_end"])
+            f = f.astype({k: float for k in OWNERS}).groupby("period_end").first().sort_index()
+            fii, dii = (f[k].fillna(0) if f[k].notna().any() else f[k] for k in ("fii", "dii"))
+            out[s] = f.assign(funds=fii + dii)
+    return out
+
+
+def one_year(s: pd.Series, slack: int = 46) -> tuple[float, float]:
+    """(newest reading of `s`, the one a year before it), `s` by period end. "A year before" is the nearest
+    reading within half a quarter of that day. A newest reading without one (the quarterly table goes back
+    only three years) gives way to an older one, at most a year old. (nan, nan) when no two are a year apart."""
+    for k in range(len(s) - 1, 0, -1):
+        if (s.index[-1] - s.index[k]).days > 366:
+            break
+        gap = abs(s.index[:k] - (s.index[k] - pd.DateOffset(years=1)))
+        j = int(gap.argmin())
+        if gap[j].days <= slack:
+            return float(s.iloc[k]), float(s.iloc[j])
+    return np.nan, np.nan
+
+
 def _parse_pages(pages: list[tuple[str, str | None]]) -> tuple[pd.DataFrame, str | None, dict]:
     """(annual table, "C" or "S", {q, head} for save_json) of the first page with two years of sales on it,
     else of the first with two quarters: a company split off or listed lately has no full years yet."""
