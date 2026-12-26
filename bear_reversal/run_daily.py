@@ -73,10 +73,17 @@ def main() -> int:
             _bc_panel()
     except Exception as e:
         print(f"bhavcopy refresh skipped: {type(e).__name__}: {e}")
+    # ISIN-bearing bhavcopies and the split/bonus record: without them new listings, renames and
+    # stocks moving up from the SME board drop out of the scans, and new splits look like crashes
+    try:
+        from data_health import sync
+        print("identity files:", sync())
+    except Exception as e:
+        print(f"identity files skipped: {type(e).__name__}: {e}")
     br = breadth_series(stocks, as_of=as_of)
     market = compute_market_state(n500, midcap, br, cfg)
 
-    scan = run_scan(dao, market)
+    scan = run_scan(dao, market, sme_as_of=args.as_of)
 
     tracker = Tracker()
     transitions, new_today = [], []
@@ -162,6 +169,12 @@ def main() -> int:
               " · ".join(f"{k} {v}" for k, v in ipo["counts"].items() if v))
     except Exception as e:
         print(f"ipo watch skipped: {type(e).__name__}: {e}")
+    try:                                              # what the scans ran on, for the dashboard
+        from data_health import write as _health
+        for c in _health()["checks"]:
+            print(f"data check: {c['name']}: {c['status']} - {c['detail']}")
+    except Exception as e:
+        print(f"data check skipped: {type(e).__name__}: {e}")
     return 0
 
 

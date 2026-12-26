@@ -175,24 +175,12 @@ def _inferred_sme(iss: pd.DataFrame) -> pd.DataFrame:
 
 
 def _main_keys(syms: set[str]) -> pd.DataFrame:
-    """(date, symbol, key) rows for the given symbols from the raw main-board bhavcopies."""
-    from scanner.config import get_settings
-    root = get_settings().raw_dir / "bhavcopy"
-    parts = []
-    for f in sorted(root.glob("*/*.parquet")):
-        if int(f.parent.name) < FIRST_YEAR:
-            continue
-        x = pd.read_parquet(f, columns=["date", "symbol", "isin"])
-        x = x[x["symbol"].isin(syms)]
-        if len(x):
-            parts.append(x)
-    if not parts:
-        return pd.DataFrame({"date": pd.Series(dtype="datetime64[ns]"),
-                             "symbol": pd.Series(dtype=object), "key": pd.Series(dtype=object)})
-    x = pd.concat(parts, ignore_index=True)
+    """(date = first session under that symbol, symbol, key) rows for the given symbols. Read from
+    the main panel, so listings newer than the last ISIN file are matched too."""
+    from bagger_data import CACHE as MAIN_CACHE
+    x = pd.read_parquet(MAIN_CACHE / "symbol_keys.parquet")
     x["date"] = pd.to_datetime(x["date"])
-    x["key"] = x["isin"].astype(str).str[:9]
-    return x[["date", "symbol", "key"]]
+    return x.loc[x["symbol"].isin(syms), ["date", "symbol", "key"]]
 
 
 def _sme_shares_adj(w: dict) -> pd.Series:

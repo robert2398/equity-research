@@ -12,8 +12,16 @@ after >= 15 sessions of base, on >= 1.5x the 20-day median traded value, within 
     B  main board < Rs 5,000 cr at listing, bull clock EARLY BULL. Lab: doubled within 2y
        54%, trailing-stop median +19%; other clock phases were flat to negative.
 
-Not signals: listing gain >= 30% (tested weaker in both runs), main board >= Rs 5,000 cr
-(less room to run), bull clock outside the rule's phases (shown, marked "clock").
+    H  SME board, first breakout after a hot listing (>= 30% on day one), clock WASHOUT or EARLY
+       BULL. 2022-24: 28 trades, 61% doubled, 4 reached 5x; 2025-26: 2 of 29 so far.
+    R  SME board, a later base: a new high > 40 sessions after the last breakout day, still in the
+       first year, same clock. 2022-24: 27 trades, 67% doubled, 5 reached 5x; 2025-26: none of 62.
+
+H and R get the status SECOND, not BUY: they are for free slots only. On their own they produce 5x
+winners, but a 20-stock book did a little worse when they took slots from the main setups, and both
+lost money in a broad bull or neutral market (leader_lab.py). Not signals: main board after a hot listing or >= Rs 5,000 cr
+(less room to run), later main-board bases (no 5x in 31 trades), and a bull clock outside the
+rule's phases (shown, marked "clock").
 
     python bear_reversal/ipo_watch.py        # writes ui_data/ipo_watch.json
 """
@@ -34,14 +42,18 @@ for p in (str(HERE), str(HERE.parent)):
 OUT = HERE / "ui_data" / "ipo_watch.json"
 FRESH = 10                   # a breakout stays a buy signal this many sessions
 from ipo_lab import RULE_CLOCK, SMALL_MAIN  # noqa: E402  (rules shared with the lab)
-CLOCK_A, CLOCK_B = RULE_CLOCK["A"], RULE_CLOCK["B"]
 NEAR_PIVOT = 0.15            # basing names within 15% of the pivot are listed as "near"
 NOTES = {
     "A": "SME board · breakout after a calm listing — lab: doubled within 2y 67-69% (clock "
          "washout / early bull / broad bull), median trailing-stop trade +40% or better",
     "B": "main board < ₹5,000cr · breakout in an early bull — lab: doubled within 2y 54%, "
          "median trailing-stop trade +19% (weaker evidence)",
+    "H": "SME board · first breakout after a hot listing, washout / early bull — 2022-24: 61% "
+         "doubled, 4 of 28 reached 5x; 2025-26: 2 of 29 so far. Second list: for free slots only",
+    "R": "SME board · later base in the first year, washout / early bull — 2022-24: 67% doubled, "
+         "5 of 27 reached 5x; 2025-26: none of 62 so far. Second list: for free slots only",
 }
+THIN_CR = 0.10               # Rs 10 lakh a day: under this a position is hard to build
 
 
 def _clock_today() -> dict:
@@ -148,11 +160,19 @@ def _t2t_symbols() -> set[str]:
         return set()
 
 
+def lane(board: str, mcap, listing_gain: float, k: int) -> str | None:
+    """The rule a breakout falls under: k = 0 for the first breakout, 1+ for a later base."""
+    from ipo_lab import LG_MAX
+    if board == "SME":
+        return "R" if k else ("A" if listing_gain < LG_MAX else "H")
+    return "B" if k == 0 and listing_gain < LG_MAX and mcap < SMALL_MAIN else None
+
+
 def _row(r, g: pd.DataFrame, clock: str, ref: dict | None = None,
          n500: pd.Series | None = None, fund_map: dict | None = None,
          t2t_syms: set[str] | None = None) -> dict:
     from ipo_data import size_bucket
-    from ipo_lab import LG_MAX, VOL, WINDOW, breakout, min_base_for
+    from ipo_lab import LG_MAX, REBASE_GAP, VOL, WINDOW, breakout_days, breakouts, min_base_for
     c, h, tv = (g[k].to_numpy(float) for k in ("close", "high", "turnover"))
     raw = g["close_raw"].to_numpy(float)
     n = len(c) - 1                                   # sessions since listing
@@ -160,20 +180,30 @@ def _row(r, g: pd.DataFrame, clock: str, ref: dict | None = None,
     f_now = raw[-1] / c[-1] if c[-1] else 1.0         # adjusted -> today's quote basis
     hi = float(np.nanmax(h))
     med20 = float(np.nanmedian(tv[-20:])) if len(tv) else np.nan
-    t, depth = breakout(c, h, tv, min_base=mb)
+    found = breakouts(c, h, tv, min_base=mb)
+    if r["board"] == "MAIN":                         # later main-board bases never paid: first only
+        found = found[:1]
+    t, depth = found[-1] if found else (None, None)
     big = r["board"] == "MAIN" and not (r["mcap_list_cr"] < SMALL_MAIN)
     calm = r["listing_gain"] < LG_MAX
-    tier = "A" if r["board"] == "SME" else ("B" if not big else None)
-    clock_ok = clock in (CLOCK_A if tier == "A" else CLOCK_B)
-    t_eval = t if t is not None else n
+    # an SME past its last signal is building a later base (lane R) until its first year ends
+    rebasing = bool(r["board"] == "SME" and t is not None and n <= WINDOW
+                    and n - breakout_days(c, h, tv, min_base=mb)[-1] >= REBASE_GAP)
+    tier = lane(r["board"], r["mcap_list_cr"], r["listing_gain"],
+                len(found) if rebasing or not found else len(found) - 1)
+    ok_clocks = RULE_CLOCK.get(tier, ())
+    clock_ok = clock in ok_clocks
+    t_eval = t if t is not None and not rebasing else n
     qscore = (_v2_ipo_score(r, g, t_eval, n500, (fund_map or {}).get(r["symbol_now"]))
-              if tier and calm else None)
+              if tier else None)
     is_t2t = bool(t2t_syms and r["symbol_now"] in t2t_syms)
     warnings = []
     if is_t2t:
         warnings.append("T2T (-ST surveillance)")
     if t is not None and t < 25:
         warnings.append("pre-30d anchor unlock")
+    if np.isfinite(med20) and med20 / 1e7 < THIN_CR:
+        warnings.append(f"thin: about ₹{med20 / 1e5:.0f} lakh a day")
     row = {
         "symbol": r["symbol_now"], "company": r["company"], "board": r["board"],
         "size": size_bucket(r["board"], r["mcap_list_cr"]),
@@ -197,12 +227,17 @@ def _row(r, g: pd.DataFrame, clock: str, ref: dict | None = None,
                    signal_price=round(float(c[t] * f_now), 2),
                    since_signal=round(float(c[-1] / c[t] - 1), 4), signal_depth=round(depth, 4))
         fresh = n - t <= FRESH
-        if fresh and tier and calm and clock_ok:
-            row["status"] = "BUY"
+        if fresh and tier and clock_ok:
+            row["status"] = "SECOND" if tier in SECOND else "BUY"
         elif fresh:
-            row["status"] = "BREAKOUT"               # broke out, but not under the tested rule
+            row["status"] = "BREAKOUT"               # broke out, but not under a tested rule
+        elif rebasing:
+            row["status"] = "REBASING"
         else:
             row["status"] = "TRIGGERED"
+        if rebasing:
+            row.update(pivot=round(hi * f_now, 2), to_pivot=round(float(hi / c[-1] - 1), 4),
+                       needs_turnover_cr=round(VOL * med20 / 1e7, 2) if np.isfinite(med20) else None)
     elif n > WINDOW:
         row["status"] = "PAST WINDOW"
     else:
@@ -211,19 +246,16 @@ def _row(r, g: pd.DataFrame, clock: str, ref: dict | None = None,
                    needs_turnover_cr=round(VOL * med20 / 1e7, 2) if np.isfinite(med20) else None)
         row["status"] = "TOO NEW" if n < mb else "BASING"
     why = []
-    if not calm:
-        why.append(f"listing gain {row['listing_gain']:+.0%} ≥ {LG_MAX:.0%} (hot listings tested weaker)")
-    if big:
+    if not calm and r["board"] == "MAIN":
+        why.append(f"listing gain {row['listing_gain']:+.0%} ≥ {LG_MAX:.0%} (hot main-board listings tested weaker)")
+    if r["board"] == "MAIN" and pd.isna(r["mcap_list_cr"]):
+        why.append("listing market cap not on file yet (NSE's monthly file): rule B cannot be checked")
+    elif big:
         why.append("main board ≥ ₹5,000cr at listing (less room to run)")
     if tier and not clock_ok:
-        why.append(f"bull clock {clock} — rule {tier} is tested in "
-                   + " / ".join(x.lower() for x in (CLOCK_A if tier == "A" else CLOCK_B)))
+        why.append(f"bull clock {clock} — rule {tier} works in " + " / ".join(x.lower() for x in ok_clocks))
     row["why_not"] = why
     return row
-
-
-def _tier(board: str, mcap) -> str | None:
-    return "A" if board == "SME" else ("B" if mcap < SMALL_MAIN else None)
 
 
 def ledger_episodes(ipo: dict, clk: pd.Series, clock_now: str,
@@ -232,7 +264,7 @@ def ledger_episodes(ipo: dict, clk: pd.Series, clock_now: str,
     """Signal-ledger episodes: one per IPO breakout that passed the rule on its signal date
     (tier, listing gain, bull clock that day), within the ledger's backfill or still held.
     Closes sit on the union of trading dates, carried over days a thin SME did not trade."""
-    from ipo_lab import LG_MAX, breakout, min_base_for
+    from ipo_lab import breakouts, min_base_for
     from signal_ledger import BACKFILL, IPO_PREFIX, LIVE, _r, held_ids
     t, px = ipo["table"].set_index("id"), ipo["prices"]
     dates = pd.DatetimeIndex(sorted(px["date"].unique()))
@@ -241,21 +273,17 @@ def ledger_episodes(ipo: dict, clk: pd.Series, clock_now: str,
     found = []
     for iid, g in px.groupby("id", sort=False):
         r = t.loc[iid]
-        tier = _tier(r["board"], r["mcap_list_cr"])
-        if tier is None or not r["listing_gain"] < LG_MAX:
-            continue
         g = g.sort_values("date")
         c, h, tv = (g[k].to_numpy(float) for k in ("close", "high", "turnover"))
-        tb, _ = breakout(c, h, tv, min_base=min_base_for(r["board"]))
-        if tb is None:
-            continue
-        sig = g["date"].iloc[tb]
-        ok_clocks = CLOCK_A if tier == "A" else CLOCK_B
-        ep_id = f"{IPO_PREFIX}{r['symbol_now']}:{sig.date()}"
-        i0 = int(dates.get_loc(sig))
-        if (clk.asof(sig) not in ok_clocks or last_i - i0 > BACKFILL) and ep_id not in held:
-            continue
-        found.append((i0, ep_id, r, tier, g, tb, ok_clocks))
+        for k, (tb, _) in enumerate(breakouts(c, h, tv, min_base=min_base_for(r["board"]))):
+            tier = lane(r["board"], r["mcap_list_cr"], r["listing_gain"], k)
+            sig = g["date"].iloc[tb]
+            ep_id = f"{IPO_PREFIX}{r['symbol_now']}:{sig.date()}"
+            i0 = int(dates.get_loc(sig))
+            ok_clocks = RULE_CLOCK.get(tier, ())
+            if (clk.asof(sig) not in ok_clocks or last_i - i0 > BACKFILL) and ep_id not in held:
+                continue
+            found.append((i0, ep_id, r, tier, g, tb, ok_clocks))
     first = min((f[0] for f in found), default=last_i)
     eps = []
     for i0, ep_id, r, tier, g, tb, ok_clocks in found:
@@ -289,19 +317,22 @@ def ledger_episodes(ipo: dict, clk: pd.Series, clock_now: str,
     return [str(d.date()) for d in dates[first:]], eps
 
 
-ORDER = {"BUY": 0, "BREAKOUT": 1, "BASING": 2, "TOO NEW": 3, "TRIGGERED": 4, "PAST WINDOW": 5}
+SECOND = ("H", "R")          # rules for free slots only: status SECOND instead of BUY
+ORDER = {"BUY": 0, "SECOND": 1, "BREAKOUT": 2, "BASING": 3, "REBASING": 4, "TOO NEW": 5, "TRIGGERED": 6,
+         "PAST WINDOW": 7}
 RANK_NOTE = ("Rank 0-100 (V2 Quality Score): small listing market cap + post-lock-in base maturity "
              "(Rule B waits ≥ 25 sessions past 30-day anchor unlock) + unextended base + uncrowded "
-             "turnover + balance sheet (D/E, ROCE, OPM). Rule A (SME) stays strictly prioritized above B.")
+             "turnover + balance sheet (D/E, ROCE, OPM). Rule A always ranks first, then B. H and R are a second list, for free slots only.")
 
 
 def sort_key(x: dict) -> tuple:
-    """Buy signals: rule A before B, then rank, then the freshest. Basing: closest to the
+    """Buy signals: rule A, then B; the second list by rule H and R; inside a rule by rank, then the freshest. Basing: closest to the
     pivot first. The rest: newest listing first."""
     st = ORDER.get(x["status"], 9)
-    if x["status"] in ("BUY", "BREAKOUT"):
-        return (st, {"A": 0, "B": 1}.get(x["tier"], 2), -(x.get("rank") or -1), x.get("signal_age", 999))
-    if x["status"] in ("BASING", "TOO NEW"):
+    if x["status"] in ("BUY", "SECOND", "BREAKOUT"):
+        return (st, {"A": 0, "B": 1, "H": 2, "R": 2}.get(x["tier"], 3), -(x.get("rank") or -1),
+                x.get("signal_age", 999))
+    if x["status"] in ("BASING", "REBASING", "TOO NEW"):
         return (st, x.get("to_pivot", 9), 0, 0)
     return (st, -pd.Timestamp(x["listing_date"]).value, 0, 0)
 
@@ -352,8 +383,8 @@ def run(max_age: int = 300) -> dict:
     out = {"as_of": str(last.date()), "clock": clk, "ladder": slim(ladder), "ladder_sizes_ipo": bool(size),
            "tiers": NOTES,
            "rule": "first close above every high since listing, ≥ 15 sessions after listing, "
-                   "on ≥ 1.5x the 20-day median traded value, within the first year; listing "
-                   "gain < 30%; buy signal for 10 sessions",
+                   "on ≥ 1.5x the 20-day median traded value, within the first year; SMEs may "
+                   "signal again from a later base; buy signal for 10 sessions",
            "rank_note": RANK_NOTE,
            "counts": {s: sum(1 for x in rows if x["status"] == s) for s in order},
            "rows": rows, "upcoming": _upcoming(), "lab": lab, "ledger_episodes": ledger_n}

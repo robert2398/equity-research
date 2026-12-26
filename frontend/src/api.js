@@ -125,3 +125,14 @@ export const fmtPctRaw = (v, digits = 1) =>
   v === null || v === undefined || Number.isNaN(v) ? '–' : `${v.toFixed(digits)}%`;
 export const fmtNum = (v, digits = 1) =>
   v === null || v === undefined || Number.isNaN(v) ? '–' : Number(v).toFixed(digits);
+
+const getJson = async (url) => {
+  const r = await fetch(url).catch(() => null);
+  if (!r) return { error: 'the dashboard server is not running' };
+  const j = await r.json().catch(() => ({ error: `HTTP ${r.status}` }));
+  return r.ok ? j : { error: j.error || `HTTP ${r.status}` };
+};
+/** Freshness of each data source (data_health.py). */
+export const fetchDataHealth = () => getJson('/api/data-health');
+/** The tests behind the rules (leader_lab.py). */
+export const fetchLeaderLab = () => getJson('/api/leader-lab');

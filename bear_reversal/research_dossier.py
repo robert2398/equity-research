@@ -305,8 +305,8 @@ def build(watch: dict, symbol: str) -> dict:
                 fx = r.get("dossier")
                 if not fx:
                     raise KeyError(f"{symbol}: no dossier facts — rerun run_daily.py")
-                d = {"symbol": symbol, "kind": "BUY SIGNAL" if kind == "signals" else "WARMING",
-                     "tier": r.get("tier"), "row": r, "facts": fx,
+                d = {"symbol": symbol, "kind": "SIGNAL" if kind == "signals" else "WARMING",
+                     "action": r.get("action"), "action_why": r.get("action_why"), "row": r, "facts": fx,
                      "regime": watch.get("regime", {}),
                      "backtest": _bt_lines(watch.get("backtest") or {}),
                      "checklist": checklist(r, fx), "agent_prompt": agent_prompt(r, fx)}
@@ -336,7 +336,7 @@ def to_markdown(d: dict) -> str:
     fx, r, p, v = d["facts"], d["row"], d["facts"]["price"], d["facts"]["volume"]
     rg = d["regime"]
     L = [f"# {d['symbol']} — research dossier ({d['kind']}"
-         f"{' · tier A' if d.get('tier') == 'A' else ''})", "",
+         f"{', rule says ' + d['action'] if d.get('action') else ''})", "",
          f"Screen date {fx['screen_date']} · bull clock **{rg.get('phase')}** "
          f"({(rg.get('breadth200') or 0):.0%} of NSE stocks above 200-DMA, 6-month low "
          f"{(rg.get('breadth_min6m') or 0):.0%})", "",

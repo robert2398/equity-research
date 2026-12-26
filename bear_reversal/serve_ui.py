@@ -18,6 +18,8 @@ Serves:
   /api/dossier/<SYM>      -> research dossier for a Next Bull name: signal facts + research
                              checklist + Markdown (research_dossier.py; no LLM)
   /api/ipo-watch          -> IPO scanner: first-year IPOs, bases, buy signals (ipo_watch.py)
+  /api/data-health        -> how fresh and complete each data source is (data_health.py)
+  /api/leader-lab         -> the tests behind the rules (leader_lab.py)
   /api/ledger             -> signal ledger: episodes + your decisions (signal_ledger.py)
   POST /api/ledger/<ID>   -> save your decision on one episode (JSON body: status, comment,
                              buy_date, buy_price, exit_date, exit_price)
@@ -465,6 +467,11 @@ class Handler(BaseHTTPRequestHandler):
             p = UI_DATA / "ipo_watch.json"
             self._send(200, p.read_bytes(), "application/json") if p.exists() \
                 else self._json({"error": "no IPO watch — run python bear_reversal/ipo_watch.py"}, 404)
+            return
+        if path in ("/api/data-health", "/api/leader-lab"):   # data_health.py / leader_lab.py
+            p = UI_DATA / f"{path.rsplit('/', 1)[1].replace('-', '_')}.json"
+            self._send(200, p.read_bytes(), "application/json") if p.exists() \
+                else self._json({"error": f"{p.name} is missing: run python bear_reversal/{p.stem}.py"}, 404)
             return
         if path == "/api/ledger":                     # signal ledger — no LLM, no cost
             import signal_ledger

@@ -1,83 +1,60 @@
 import React, { useEffect, useState } from 'react';
 import { fetchIpoWatch, fetchLedger, fmtNum, fmtPct } from '../api.js';
 import { DecideModal, LedgerButton, ledgerEpisode } from '../components/LedgerDecide.jsx';
+import { DataTable, Fold, MarketBar, PageHead, Pill, Score, Section, Seg, Stat, Sym } from '../components/ui.jsx';
 
-const STATUS_PILL = { BUY: 'green', BREAKOUT: 'amber', BASING: 'grey', 'TOO NEW': 'grey', TRIGGERED: 'grey', 'PAST WINDOW': 'grey' };
+const STATUS = {
+  BUY: ['green', 'buy'], SECOND: ['hi', 'second list'], BREAKOUT: ['amber', 'breakout'], BASING: ['grey', 'basing'],
+  REBASING: ['grey', 'later base'], 'TOO NEW': ['grey', 'too new'], TRIGGERED: ['grey', 'broke out earlier'], 'PAST WINDOW': ['grey', 'past year one'],
+};
 const CLOCK_PILL = { WASHOUT: 'amber', 'EARLY BULL': 'green', 'BROAD BULL': 'hi', NEUTRAL: 'grey' };
+const building = (r) => r.status === 'BASING' || r.status === 'REBASING';
 const VIEWS = [
-  ['signals', 'Buy + breakouts', (r) => r.status === 'BUY' || r.status === 'BREAKOUT'],
-  ['near', 'Near pivot (≤ 15%)', (r) => r.status === 'BASING' && r.to_pivot <= 0.15],
-  ['basing', 'Basing', (r) => r.status === 'BASING' || r.status === 'TOO NEW'],
+  ['signals', 'Signals', (r) => ['BUY', 'SECOND', 'BREAKOUT'].includes(r.status)],
+  ['near', 'Within 15% of a breakout', (r) => building(r) && r.to_pivot <= 0.15],
+  ['basing', 'All bases', (r) => building(r) || r.status === 'TOO NEW'],
   ['triggered', 'Broke out earlier', (r) => r.status === 'TRIGGERED'],
   ['all', 'All', () => true],
 ];
-const BOARDS = [['all', 'All boards'], ['SME', 'SME'], ['MAIN', 'Main board']];
+const BOARDS = [['all', 'Both boards'], ['SME', 'SME'], ['MAIN', 'Main board']];
+const RULE = { A: 'SME, calm listing', B: 'Main board', H: 'SME, hot listing', R: 'SME, later base' };
 const signed = (v, d = 0) => (v == null ? '–' : `${v >= 0 ? '+' : ''}${fmtPct(v, d)}`);
+const traded = (v) => (v == null ? '–' : v < 1 ? `₹${Math.round(v * 100)} lakh` : `₹${fmtNum(v, 1)} cr`);
 
-function SignalCell({ r }) {
-  if (r.signal_date) {
-    return (
-      <span title={`base depth before the breakout ${fmtPct(r.signal_depth, 0)}`}>
-        {r.signal_date} · {r.signal_age}d ago · ₹{fmtNum(r.signal_price, 1)}{' '}
-        <span className={r.since_signal >= 0 ? 'pos' : 'neg'}>{signed(r.since_signal)}</span>
-      </span>
-    );
+/** What happened, or what still has to happen, in words. */
+function Trigger({ r }) {
+  if (r.signal_date && !building(r)) {
+    return <>Broke out {r.signal_age === 0 ? 'today' : `${r.signal_age}d ago`} at ₹{fmtNum(r.signal_price, 1)}{' '}
+      <span className={r.since_signal >= 0 ? 'pos' : 'neg'}>{signed(r.since_signal)}</span></>;
   }
   if (r.pivot == null) return '–';
-  return (
-    <span title="buy signal = a close above this on ≥ 1.5x the 20-day median traded value">
-      close &gt; ₹{fmtNum(r.pivot, 1)} <span className="mut">({signed(r.to_pivot)})</span>
-      {r.needs_turnover_cr != null && <span className="mut"> on ≥ ₹{r.needs_turnover_cr}cr</span>}
-    </span>
-  );
+  return <>Needs a close above ₹{fmtNum(r.pivot, 1)} ({signed(r.to_pivot)}){r.needs_turnover_cr != null && ` with ${traded(r.needs_turnover_cr)} traded`}</>;
 }
 
-function Rows({ rows, onOpen, ledger, onLedger }) {
-  if (!rows.length) return <div className="empty-ai">nothing here today</div>;
-  return (
-    <table>
-      <thead><tr>
-        <th>Status</th><th title="A = SME board (>=15d base), B = main board < ₹5,000cr (>=25d base, post 30d anchor unlock)">Rule</th>
-        <th title="V2 IPO Quality Score (0-100): small listing market cap + post-lock-in maturity + unextended base + uncrowded turnover + balance sheet">Score</th>
-        <th>Symbol</th>
-        <th>Board · size</th><th>Listed</th><th>Issue ₹</th><th title="listing-day close vs issue price">Listing gain</th>
-        <th>Close ₹</th><th>From issue</th><th title="vs the highest high since listing">Off high</th>
-        <th title="breakout date · sessions ago · price · move since — or the pivot it needs">Signal / pivot</th>
-        <th title="median daily traded value, 20 sessions">Liquidity ₹cr</th><th>Mcap ₹cr</th><th>Why not a signal</th>
-        <th title="buy signals that passed the rule on their signal date are tracked in the Signal Ledger">Ledger</th>
-      </tr></thead>
-      <tbody>
-        {rows.map((r) => (
-          <tr key={r.symbol + r.listing_date} onClick={() => onOpen(r.symbol)}>
-            <td><span className={`pill ${STATUS_PILL[r.status] || 'grey'}`}>{r.status.toLowerCase()}</span></td>
-            <td>{r.tier ? <b>{r.tier}</b> : <span className="mut">–</span>}</td>
-            <td>{r.rank != null
-              ? <span className={r.rank >= 50 ? 'pos' : 'mut'} title={`listing mcap ₹${r.mcap_list_cr ?? '–'}cr · listing gain ${fmtPct(r.listing_gain, 0)}`}><b>{Math.round(r.rank)}</b></span>
-              : <span className="mut">–</span>}</td>
-            <td title={r.company}>{r.symbol}
-              {r.t2t && <span className="pill amber" style={{ marginLeft: 4 }} title="Trade-to-Trade (-ST surveillance)">T2T</span>}
-            </td>
-            <td>{r.board === 'SME' ? <span className="pill amber">SME</span> : 'Main'}{' '}
-              <span className="small mut">{r.board === 'SME' ? '' : r.size}</span></td>
-            <td>{r.listing_date} <span className="mut">· {r.sessions}d</span></td>
-            <td>{fmtNum(r.issue_price, 1)}</td>
-            <td className={r.calm_listing ? '' : 'neg'}>{signed(r.listing_gain)}</td>
-            <td>{fmtNum(r.close, 1)}</td>
-            <td className={r.from_issue >= 0 ? 'pos' : 'neg'}>{signed(r.from_issue)}</td>
-            <td className="neg">{signed(r.off_high)}</td>
-            <td className="small"><SignalCell r={r} /></td>
-            <td>{r.turnover_cr ?? '–'}</td>
-            <td>{r.mcap_now_cr != null ? fmtNum(r.mcap_now_cr, 0) : '–'}</td>
-            <td className="small note-cell" title={(r.why_not || []).join(' · ')}>{(r.why_not || []).join(' · ')}</td>
-            <td onClick={(e) => e.stopPropagation()}>
-              {ledger && <LedgerButton entry={ledgerEpisode(ledger, r.symbol, 'ipo')}
-                onClick={() => onLedger(ledgerEpisode(ledger, r.symbol, 'ipo'))} />}
-            </td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  );
+function columns({ onOpen, ledger, onLedger }) {
+  return [
+    { key: 'st', label: 'Status', left: true, render: (r) => { const [tone, text] = STATUS[r.status] || ['grey', r.status.toLowerCase()];
+      return <Pill tone={tone} title={(r.why_not || []).join(' · ') || undefined}>{text}</Pill>; } },
+    { key: 'sym', label: 'Stock', left: true, value: (r) => r.symbol, render: (r) => (
+      <Sym symbol={r.symbol} sub={r.company} onOpen={onOpen}
+        title={r.mcap_now_cr != null ? `${r.company}: market cap ₹${Math.round(r.mcap_now_cr).toLocaleString('en-IN')} cr` : undefined}>
+        {r.t2t && <Pill tone="amber" title="trade-to-trade segment: delivery only">T2T</Pill>}
+        {!!r.warnings?.length && <Pill tone="amber" title={r.warnings.join(' · ')}>!</Pill>}</Sym>) },
+    { key: 'rule', label: 'Rule', title: 'the letter is the buying rule it fits; no letter means none', left: true, value: (r) => r.tier || 'Z', render: (r) => (r.tier ? <span><b>{r.tier}</b> <span className="mut">{RULE[r.tier]}</span></span>
+      : <span className="mut">{r.board === 'SME' ? 'SME' : 'Main board'}</span>) },
+    { key: 'score', label: 'Score', title: 'small listing size, maturity, tight base, not crowded, sound balance sheet', value: (r) => r.rank,
+      render: (r) => <Score value={r.rank} cut={null} /> },
+    { key: 'trig', label: 'Breakout', left: true, wrap: true, value: (r) => (r.to_pivot != null ? r.to_pivot : r.signal_age), render: (r) => <Trigger r={r} /> },
+    { key: 'listed', label: 'Listed', value: (r) => r.listing_date, render: (r) => <span className="sym-cell" title={`${r.sessions} sessions ago`}><span>{r.listing_date}</span><span className="sym-sub">{signed(r.listing_gain)} on day one</span></span> },
+    { key: 'close', label: 'Close ₹', title: 'sorts by the return since the issue price', value: (r) => r.from_issue, render: (r) => (
+      <span className="sym-cell"><span>{fmtNum(r.close, 1)}</span><span className={`sym-sub ${r.from_issue >= 0 ? 'pos' : 'neg'}`}>{signed(r.from_issue)} on issue</span></span>) },
+    { key: 'tv', label: 'Traded a day', title: 'median of 20 sessions: how much you can realistically buy', value: (r) => r.turnover_cr,
+      render: (r) => <span className={r.turnover_cr < 0.1 ? 'neg' : ''}>{traded(r.turnover_cr)}</span> },
+    { key: 'why', label: 'Why it is not a buy', left: true, wrap: true, render: (r) => (r.why_not || []).join(' · ')
+      || (r.status === 'SECOND' ? 'passes a second-list rule: for free slots only' : '') },
+    { key: 'act', label: '', render: (r) => ledger && <span onClick={(e) => e.stopPropagation()}>
+      <LedgerButton entry={ledgerEpisode(ledger, r.symbol, 'ipo')} onClick={() => onLedger(ledgerEpisode(ledger, r.symbol, 'ipo'))} /></span> },
+  ];
 }
 
 function Evidence({ lab }) {
@@ -88,7 +65,6 @@ function Evidence({ lab }) {
   const h = (x) => (x == null ? '–' : `${Math.round(x * 100)}%`);
   return (
     <>
-      <h2 style={{ marginTop: 18 }}>What the lab found (IPO_LAB.md)</h2>
       <div className="small" style={{ marginBottom: 6 }}>
         {Object.entries(lab.runs || {}).map(([k, v]) => `${k}: low ${v.low} → peak ${v.peak} (Nifty 500 ${signed(v.gain)})`).join(' · ')}
         {' '}· {lab.coverage?.matched} NSE IPOs since 2016 · bought at the listing-day close · 2y figures need 2 years of history
@@ -133,112 +109,62 @@ export default function IpoWatch({ onOpen }) {
   const [data, setData] = useState(null);
   const [view, setView] = useState('signals');
   const [board, setBoard] = useState('all');
-  const [sortBy, setSortBy] = useState('default');
   const [ledger, setLedger] = useState(null);         // signal_ledger view (IPO episodes)
   const [decide, setDecide] = useState(null);
   useEffect(() => { fetchIpoWatch().then(setData); }, []);
   useEffect(() => { fetchLedger().then((v) => setLedger(v && !v.error ? v : null)); }, []);
 
-  if (!data) return <div className="loading">loading IPO watch…</div>;
+  if (!data) return <div className="loading">Loading IPOs…</div>;
   if (data.error) return <div className="panel">{data.error}</div>;
 
   const byBoard = data.rows.filter((r) => board === 'all' || r.board === board);
-  const filter = VIEWS.find(([id]) => id === view)[2];
-  const listed = byBoard.filter(filter);           // server order: buy signals by rule + rank, basing by pivot distance
-  const rows = sortBy === 'rank'
-    ? [...listed].sort((a, b) => (a.tier || 'Z').localeCompare(b.tier || 'Z') || (b.rank ?? -1) - (a.rank ?? -1))
-    : listed;
-  const ck = data.clock || {};
-  const near = data.rows.filter(VIEWS[1][2]).length;
-  const open = { A: ['WASHOUT', 'EARLY BULL', 'BROAD BULL'].includes(ck.phase), B: ck.phase === 'EARLY BULL' };
+  const rows = byBoard.filter(VIEWS.find(([id]) => id === view)[2]);   // the scan's order until a header is clicked
+  const c = data.counts;
+  const upcoming = data.upcoming || [];
 
   return (
     <div>
-      <h1>IPO Watch</h1>
-      <div className="small">every NSE IPO (main board + SME Emerge) in its first year · its base and the lab-tested
-        breakout signal · data as of {data.as_of} · no AI · BSE-only listings not covered</div>
-
+      <PageHead title="IPO" sub={`Every NSE listing in its first year, main board and SME, and the breakout it needs. Prices to ${data.as_of}. BSE-only listings are not covered.`} />
+      <MarketBar phase={data.clock?.phase} ladder={data.ladder} />
       <div className="grid cards" style={{ marginTop: 12 }}>
-        <div className="card"><div className="label">Bull clock</div>
-          <div className="value"><span className={`pill ${CLOCK_PILL[ck.phase] || 'grey'}`}>{ck.phase}</span></div>
-          <div className="note">rule A {open.A ? 'open' : 'closed'} · rule B {open.B ? 'open' : 'closed (needs early bull)'}</div></div>
-        {data.ladder && (
-          <div className="card"><div className="label">Market ladder</div>
-            <div className="value" style={{ fontSize: 16 }}><span className="pill grey" title={data.ladder.note}>{data.ladder.state.toLowerCase()}</span></div>
-            <div className="note">{data.ladder_sizes_ipo ? 'sizes IPO buys too' : 'context only: the IPO rule was not regime-sensitive in the audit, so its buys are not sized by it'}</div></div>
-        )}
-        <div className="card"><div className="label">Buy signals</div>
-          <div className="value pos">{data.counts.BUY}</div>
-          <div className="note">breakout in the last 10 sessions under rule A or B</div></div>
-        <div className="card"><div className="label">Near pivot</div>
-          <div className="value">{near}</div>
-          <div className="note">basing within 15% of the breakout level</div></div>
-        <div className="card"><div className="label">Upcoming</div>
-          <div className="value">{(data.upcoming || []).length}</div>
-          <div className="note">issues open or awaiting listing (NSE)</div></div>
+        <Stat label="Buy" value={c.BUY || 0} tone={c.BUY ? 'pos' : ''} note="rule A or B, last 10 sessions" onClick={() => setView('signals')} />
+        <Stat label="Second list" value={c.SECOND || 0} note="rule H or R, for free slots" onClick={() => setView('signals')} />
+        <Stat label="Broke out, not a buy" value={c.BREAKOUT || 0} note="the reason is in the table" onClick={() => setView('signals')} />
+        <Stat label="Near a breakout" value={data.rows.filter(VIEWS[1][2]).length} note="within 15%" onClick={() => setView('near')} />
+        <Stat label="Upcoming" value={upcoming.length} note="open or waiting to list" />
       </div>
 
-      <div className="steps" style={{ marginTop: 12 }}>
-        <div className="step buy"><span className="n">A</span><span className="t">SME board</span>
-          <div className="d">{data.tiers?.A}</div></div>
-        <div className="step"><span className="n">B</span><span className="t">Main board &lt; ₹5,000cr</span>
-          <div className="d">{data.tiers?.B}</div></div>
-        <div className="step"><span className="n">↗</span><span className="t">The signal</span>
-          <div className="d">{data.rule}. Exit: the 50% trailing stop, as in the other labs.</div></div>
-        <div className="step"><span className="n">!</span><span className="t">Skip</span>
-          <div className="d">listing gain ≥ 30% (hot listings did worse in both runs) · main board ≥ ₹5,000cr ·
-            SME trades in lots and can be hard to exit — size small.</div></div>
-      </div>
-      {ck.note && <div className="small" style={{ marginTop: 6 }}>Clock: {ck.note}</div>}
+      <Section title="Listings" side={<>
+        <Seg label="Which listings" value={view} onChange={setView} options={VIEWS.map(([id, label, f]) => [id, label, byBoard.filter(f).length])} />
+        <Seg label="Board" value={board} onChange={setBoard} options={BOARDS} /></>}>
+        <DataTable key={view} columns={columns({ onOpen, ledger, onLedger: setDecide })} rows={rows} rowKey={(r) => r.symbol + r.listing_date}
+          onRow={(r) => onOpen(r.symbol)} limit={25} none="Nothing here today." />
+      </Section>
 
-      <div style={{ display: 'flex', gap: 6, marginTop: 16, flexWrap: 'wrap' }}>
-        {VIEWS.map(([id, label, f]) => (
-          <button key={id} type="button" className={`btn xs ${view === id ? 'primary' : ''}`} onClick={() => setView(id)}>
-            {label} {byBoard.filter(f).length}
-          </button>
-        ))}
-        <span style={{ width: 12 }} />
-        {BOARDS.map(([id, label]) => (
-          <button key={id} type="button" className={`btn xs ${board === id ? 'primary' : ''}`} onClick={() => setBoard(id)}>{label}</button>
-        ))}
-        <span style={{ width: 12 }} />
-        <button type="button" className={`btn xs ${sortBy === 'default' ? 'primary' : ''}`} onClick={() => setSortBy('default')}
-          title="buy signals: rule A, then rank, then freshest · basing: closest to the pivot">Default order</button>
-        <button type="button" className={`btn xs ${sortBy === 'rank' ? 'primary' : ''}`} onClick={() => setSortBy('rank')}
-          title="rule A before B, then highest rank">By rank</button>
-      </div>
-      {data.rank_note && <div className="small" style={{ marginTop: 6 }}>{data.rank_note}</div>}
-      <div className="panel" style={{ overflowX: 'auto', marginTop: 8 }}>
-        <Rows rows={rows} onOpen={onOpen} ledger={ledger} onLedger={setDecide} />
-      </div>
+      {upcoming.length > 0 && (
+        <Section title="Upcoming" note="This scan only times entries after listing. Whether to apply is your call.">
+          <DataTable rows={upcoming} rowKey={(u) => u.symbol + u.open} columns={[
+            { key: 's', label: 'Stock', left: true, value: (u) => u.symbol, render: (u) => <span className="sym-cell"><b>{u.symbol}</b><span className="sym-sub">{u.company}</span></span> },
+            { key: 'b', label: 'Board', left: true, value: (u) => u.board, render: (u) => (u.board === 'SME' ? 'SME' : 'Main board') },
+            { key: 'p', label: 'Price band', render: (u) => u.price_range }, { key: 'o', label: 'Opens', render: (u) => u.open }, { key: 'c', label: 'Closes', render: (u) => u.close }]} />
+        </Section>
+      )}
+
+      <Section title="Background">
+        <Fold title="The rules, and what each one did">
+          <ul>{['A', 'B', 'H', 'R'].filter((k) => data.tiers?.[k]).map((k) => <li key={k}><b>{k}</b>: {data.tiers[k]}</li>)}</ul>
+          <p><b>The signal:</b> {data.rule}.</p>
+          <p>{data.rank_note}</p>
+          <p>Many past winners traded only a few lakh rupees a day, so check that you can actually build and leave a position.
+            {data.ladder_sizes_ipo ? '' : ' The market ladder does not size IPO buys: they were not sensitive to it.'}</p>
+        </Fold>
+        <Fold title="IPO results since 2016"><Evidence lab={data.lab} /></Fold>
+      </Section>
+
       {decide && ledger && (
         <DecideModal row={decide} asOf={ledger.ipo_as_of || ledger.as_of} onClose={() => setDecide(null)}
           onSaved={(v) => { setLedger(v); setDecide(null); }} />
       )}
-
-      {(data.upcoming || []).length > 0 && (
-        <>
-          <h2 style={{ marginTop: 18 }}>Upcoming listings</h2>
-          <div className="panel" style={{ overflowX: 'auto' }}>
-            <table>
-              <thead><tr><th>Symbol</th><th>Company</th><th>Board</th><th>Price band</th><th>Open</th><th>Close</th></tr></thead>
-              <tbody>
-                {data.upcoming.map((u) => (
-                  <tr key={u.symbol + u.open}>
-                    <td>{u.symbol}</td><td>{u.company}</td>
-                    <td>{u.board === 'SME' ? <span className="pill amber">SME</span> : 'Main'}</td>
-                    <td>{u.price_range}</td><td>{u.open}</td><td>{u.close}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            <div className="small" style={{ marginTop: 6 }}>Applying is your call: the lab found allotted investors did well
-              early in a run, but this scanner only times entries after listing.</div>
-          </div>
-        </>
-      )}
-
-      <Evidence lab={data.lab} />
     </div>
   );
 }

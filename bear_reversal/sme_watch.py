@@ -7,6 +7,12 @@ volume, while the main-market bull clock (ipo_lab.clock) reads WASHOUT or EARLY 
 a buy for FRESH sessions after the breakout while the clock still qualifies. Stocks in their first
 year belong to the IPO watch (rule A). Evidence and limits: reports/SME_BULL_LAB.md.
 
+Lane M, the same breakout in a stock that moved from the SME to the main board under
+MIGRANT_DAYS sessions ago. Next Bull needs 260 main-board sessions, so for a year these stocks
+were in no scan at all: 58 of 145 doubled in that window and 10 made 5x. The breakout reached 5x in 6
+of 28 trades in 2022-24 and in none of 21 since, and a 20-stock book did worse with it, so its status
+is SECOND (for free slots only), not BUY.
+
 How much to buy comes from the market ladder (market_ladder.py): each BUY carries the size for
 today's rung (pilot in a washout / attempt, half in prove-it, full once the market confirms). The
 ladder never adds or removes a BUY; the top-ups of earlier signals are in the signal ledger.
@@ -44,9 +50,10 @@ BUY_TRADED = 0.80           # traded on >= 80% of the last 126 sessions
 BUY_MIN_HISTORY = 120
 SEASONED = 252              # listed over a year (or traded before the panel starts in 2020)
 HIGH_LOOKBACK = 252         # pivot = highest close of the prior year (>= 60 sessions of it)
-BREAKOUT_VOL = 2.0          # volume vs its 50-day median (V2 audit: 2.0x + prom>=50% lifted 20s CAGR)
+BREAKOUT_VOL = 2.0          # volume vs its 50-day median (chosen with PROM_MIN in the November 2026 audit, tuned on 2016-26)
 PROM_MIN = 50.0             # minimum promoter holding when fundamentals are on file
 BUY_CLOCK = ("WASHOUT", "EARLY BULL")
+MIGRANT_DAYS = 260          # lane M: main-board sessions since leaving the SME board (then Next Bull takes over)
 FRESH = 10                  # a breakout stays a buy this many sessions
 NEAR_PIVOT = 0.90           # "basing": seasoned, eligible, within 10% below the pivot
 SLIP_MAX = 0.10             # a breakout closing > 10% back below its pivot is FAILED, off the list:
@@ -91,7 +98,8 @@ def bull_clock() -> pd.Series:
 
 def buy_features(w: dict) -> dict[str, pd.DataFrame]:
     """Date x stock frames for the BUY rule: breakout (bool), pivot (prior 1-year closing high,
-    adjusted), vratio, tv60, rs (6-month rank vs eligible SMEs), seasoned, elig."""
+    adjusted), vratio, tv60, rs (6-month rank vs eligible SMEs), seasoned, elig; `migrant` = the
+    same breakout in a stock now on the main board (lane M), `elig_migrant` its eligibility."""
     c, tv, vol = w["close"], w["turnover"], w["volume"]
     sme = (w["is_sme"] == True)                                      # noqa: E712
     cf = c.ffill(limit=5)
@@ -102,11 +110,15 @@ def buy_features(w: dict) -> dict[str, pd.DataFrame]:
     traded = c.notna().rolling(126, min_periods=60).mean()
     tv60 = tv.rolling(60, min_periods=20).median()
     raw = w["close_raw"].reindex(index=c.index, columns=c.columns)
-    elig = (sme & c.notna() & (n_hist >= BUY_MIN_HISTORY) & (traded >= BUY_TRADED)
-            & (tv60 >= BUY_FLOOR) & (raw >= 5))
+    sound = (c.notna() & (n_hist >= BUY_MIN_HISTORY) & (traded >= BUY_TRADED)
+             & (tv60 >= BUY_FLOOR) & (raw >= 5))
+    elig = sme & sound
+    moved = sme.cummax() & ~sme & c.notna()                          # trading, no longer on the SME board
+    elig_migrant = moved & (moved.cumsum() <= MIGRANT_DAYS) & sound
     pivot = cf.shift(1).rolling(HIGH_LOOKBACK, min_periods=60).max()
     vratio = vol / vol.rolling(50, min_periods=20).median()
-    breakout = elig & seasoned & (cf > pivot) & (vratio >= BREAKOUT_VOL)
+    fires = seasoned & (cf > pivot) & (vratio >= BREAKOUT_VOL)
+    breakout, migrant = elig & fires, elig_migrant & fires
     rs = (cf / cf.shift(126) - 1).where(elig).rank(axis=1, pct=True) * 100
     ma50 = cf.rolling(50, min_periods=30).mean()
     hi120 = cf.shift(1).rolling(120, min_periods=60).max()
@@ -120,7 +132,7 @@ def buy_features(w: dict) -> dict[str, pd.DataFrame]:
         is_t2t = pd.DataFrame(False, index=c.index, columns=c.columns)
     else:
         is_t2t = is_t2t.reindex(index=c.index, columns=c.columns).fillna(False).astype(bool)
-    return {"breakout": breakout, "pivot": pivot, "vratio": vratio, "tv60": tv60, "rs": rs,
+    return {"breakout": breakout, "migrant": migrant, "elig_migrant": elig_migrant, "pivot": pivot, "vratio": vratio, "tv60": tv60, "rs": rs,
             "seasoned": seasoned, "elig": elig, "cf": cf, "raw": raw,
             "base_w": base_w, "ret1m": ret1m, "ext50": ext50, "vol63": vol63, "is_t2t": is_t2t}
 
@@ -132,7 +144,7 @@ def buy_frame(w: dict, clk: pd.Series | None = None) -> tuple[pd.DataFrame, pd.D
     f = buy_features(w)
     clk = bull_clock() if clk is None else clk
     good = clk.reindex(f["breakout"].index).ffill().isin(BUY_CLOCK).to_numpy()[:, None]
-    fired = f["breakout"] & good
+    fired = (f["breakout"] | f["migrant"]) & good
     piv_bo = f["pivot"].where(fired).ffill(limit=FRESH)          # pivot of the latest breakout
     on = ((fired.astype(int).rolling(FRESH + 1, min_periods=1).max() > 0) & good
           & (f["cf"] >= (1 - SLIP_MAX) * piv_bo))
@@ -187,8 +199,8 @@ def buys(w: dict, i: int, clock_now: str, clk: pd.Series, max_names: int = 15,
     dates = f["breakout"].index
     good = clk.reindex(dates).ffill().isin(BUY_CLOCK)
     lo = max(0, i - FRESH)
-    bo = f["breakout"].iloc[lo:i + 1]
-    bo_full = f["breakout"]
+    bo_full = f["breakout"] | f["migrant"]
+    bo = bo_full.iloc[lo:i + 1]
     cf, raw, piv = f["cf"], f["raw"], f["pivot"]
     rows = []
     for sym in bo.columns[bo.any().to_numpy()]:
@@ -204,6 +216,7 @@ def buys(w: dict, i: int, clock_now: str, clk: pd.Series, max_names: int = 15,
         v63 = float(f["vol63"][sym].iat[k]) if np.isfinite(f["vol63"][sym].iat[k]) else np.nan
         tv_cr = _num(f["tv60"][sym].iat[i] / 1e7)
         t2t = bool(f["is_t2t"][sym].iat[i])
+        moved = bool(f["migrant"][sym].iat[k])
         warnings = []
         if prior_bo > 0:
             warnings.append(f"repeat {prior_bo}x (60d)")
@@ -221,6 +234,7 @@ def buys(w: dict, i: int, clock_now: str, clk: pd.Series, max_names: int = 15,
                      "turnover_cr": tv_cr,
                      "rs_sme": _num(f["rs"][sym].iat[i], 1),
                      "base_w": _num(bw, 3), "ret1m": _num(r1m, 3), "ext50": _num(e50, 3), "vol63": _num(v63, 3),
+                     "lane": "M" if moved else "S",
                      "repeat_60d": prior_bo, "t2t": t2t, "warnings": warnings})
     score_breakouts(rows)
     for r in rows:
@@ -233,21 +247,22 @@ def buys(w: dict, i: int, clock_now: str, clk: pd.Series, max_names: int = 15,
                else (f"promoter holding {prom:.0f}% < {PROM_MIN:.0f}% (V2 quality filter)" if low_prom and ok_clock
                      else None if ok else f"bull clock {clock_now} — the rule is tested only in "
                                           f"{' / '.join(x.lower() for x in BUY_CLOCK)}"))
-        r["status"] = "FAILED" if failed else "BUY" if ok else "BREAKOUT"
+        r["status"] = "FAILED" if failed else "BREAKOUT" if not ok else "SECOND" if r["lane"] == "M" else "BUY"
         r["why_not"] = why
         if size and r["status"] == "BUY":
             r.update(size)
-    order = {"BUY": 0, "BREAKOUT": 1, "FAILED": 2}
+    order = {"BUY": 0, "SECOND": 1, "BREAKOUT": 2, "FAILED": 3}
     rows.sort(key=lambda r: (order[r["status"]], -(r.get("score") or 0), r["sessions_ago"]))
     seen = {r["symbol"] for r in rows}
     p_i, c_i = piv.iloc[i], cf.iloc[i]
-    near = f["elig"].iloc[i] & f["seasoned"].iloc[i] & (c_i >= NEAR_PIVOT * p_i) & (c_i <= p_i)
+    m_i = f["elig_migrant"].iloc[i]
+    near = (f["elig"].iloc[i] | m_i) & f["seasoned"].iloc[i] & (c_i >= NEAR_PIVOT * p_i) & (c_i <= p_i)
     basing = []
     for sym in near[near].index:
         if sym in seen:
             continue
         fac = raw[sym].iat[i] / c_i[sym]
-        basing.append({"symbol": sym, "status": "BASING", "pivot": _num(p_i[sym] * fac),
+        basing.append({"symbol": sym, "status": "BASING", "lane": "M" if m_i[sym] else "S", "pivot": _num(p_i[sym] * fac),
                        "close": _num(raw[sym].iat[i]), "to_pivot": _num(p_i[sym] / c_i[sym] - 1, 4),
                        "turnover_cr": _num(f["tv60"][sym].iat[i] / 1e7),
                        "rs_sme": _num(f["rs"][sym].iat[i], 1)})
@@ -255,6 +270,8 @@ def buys(w: dict, i: int, clock_now: str, clk: pd.Series, max_names: int = 15,
     return {"clock": clock_now, "clock_ok": clock_now in BUY_CLOCK, "fresh": FRESH,
             "ladder": slim(ladder),
             "signals": rows[:max_names], "basing": basing[:max_names],
+            "lanes": {"S": "on the SME board",
+                      "M": f"moved to the main board within {MIGRANT_DAYS} sessions: second list, for free slots only"},
             "rule": f"SME board · listed > 1 year · close above the prior 1-year closing high on >= "
                     f"{BREAKOUT_VOL}x volume · promoter >= {PROM_MIN:.0f}% (when on file) · bull clock "
                     f"{' / '.join(BUY_CLOCK).lower()} · liquidity >= Rs {BUY_FLOOR / 1e5:.0f} lakh/day · "

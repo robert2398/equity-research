@@ -10,15 +10,14 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-# Next Bull quality gates (proven: +4.5%/yr CAGR & -3.1% lower MaxDD standalone 2016-26)
+# Next Bull quality gates (November 2026 audit; the A+ / A gate is now the leader score, leader_lab.py)
 NB_MIN_QUALITY = 50.0          # minimum V2 score for Grade A+ / A buy eligibility
-NB_VETO_MIN_QUALITY = 62.0     # minimum V2 score for 1-veto Grade X in PROVE IT / CONFIRMED
 
-# IPO Watch lock-in maturity (proven: +12.5%/yr CAGR on 10-slot book when dropping Main B t<25)
+# IPO Watch lock-in maturity (November 2026 audit, tuned on 2016-26)
 IPO_MIN_BASE_SME = 15          # SME Rule A stays at 15 sessions (dropping t<25 hurt SME returns)
 IPO_MIN_BASE_MAIN = 25         # Main board Rule B waits past 30-day anchor lock-in unlock
 
-# SME Bull light quality gates (proven: +1.8%/yr CAGR & higher Sharpe on 20-slot book)
+# SME Bull light quality gates (November 2026 audit, tuned on 2016-26)
 SME_MIN_VOL = 2.0              # breakout volume >= 2.0x 50-day median
 SME_MIN_PROM = 50.0            # promoter holding >= 50% (when shareholding data is on file)
 SME_MIN_QUALITY = 45.0         # soft reference floor for top-quality SME breakouts

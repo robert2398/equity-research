@@ -68,44 +68,41 @@ def test_ipo_and_sme_quality_scores_order_clean_setups_higher():
     assert ssc.iloc[0] > 90.0 and ssc.iloc[1] < 15.0
 
 
-def test_ledger_quality_gating_and_score_ordering(tmp_path, monkeypatch):
+def test_ledger_leader_gate_and_score_ordering(tmp_path, monkeypatch):
     for name, fn in (("MARKET", "m.json"), ("SME_MARKET", "sme.json"), ("IPO_MARKET", "ipo.json"),
                      ("BEAR_MARKET", "bear.json"), ("USER", "u.json"), ("LADDER", "ladder.json")):
         monkeypatch.setattr(sl, name, tmp_path / fn)
     dates = ["2026-11-02", "2026-11-03", "2026-11-04"]
 
-    def ep(sym, grade, qscore, first="2026-11-03", **extra):
+    def ep(sym, grade, score, first="2026-11-03", quality=70.0, **extra):
         start = dates.index(first)
         return {"id": f"{sym}:{first}", "symbol": sym, "key": sym, "first_date": first,
                 "first_price": 10.0, "first_tier_a": False, "first_small": False, "tier_a_now": False,
-                "small_now": False, "grade": grade, "quality_score": qscore, "on_list_today": True,
+                "small_now": False, "grade": grade, "leader_score": score, "quality_score": quality, "on_list_today": True,
                 "last_on": dates[-1], "live": True, "start": start,
                 "close": [10] * (len(dates) - start), "raw": [10] * (len(dates) - start), **extra}
 
     sl.MARKET.write_text(json.dumps({
         "as_of": dates[-1], "dates": dates, "episodes": [
-            ep("LOWQ", "A+", 42.0),                     # A+ but Q<50 -> demoted to P6
+            ep("LOWL", "A+", 42.0),                     # A+ but leader score < 50 -> demoted to P6
             ep("UCLOCK", "A+", 80.0, uc_signal=True),   # UC locked -> demoted to P6
-            ep("GOOD_LO", "A+", 55.0, first="2026-11-02"),
+            ep("GOOD_LO", "A+", 55.0, first="2026-11-02", quality=95.0),
             ep("GOOD_HI", "A+", 82.0, first="2026-11-03"),
-            ep("X_LO", "X", 55.0, n_hard_vetoes=1),     # 1-veto X with Q<62 -> stays P7
-            ep("X_HI", "X", 70.0, n_hard_vetoes=1),     # 1-veto X with Q>=62 -> waived to P5
+            ep("X_HI", "X", 90.0, quality=90.0),        # a hard veto is a skip whatever the scores
         ]}))
     sl.LADDER.write_text(json.dumps({
         "as_of": dates[-1], "state": "CONFIRMED", "apply_to": ["main", "sme"], "carry_sessions": 126,
         "sizes": {"CONFIRMED": 1.0}, "stages": {"CONFIRMED": "FULL"},
-        "veto_sizes": {"CONFIRMED": 0.5}, "veto": {"rungs": ["PROVE IT", "CONFIRMED"], "factor": 0.5, "max_vetoes": 1},
         "history": {"dates": dates, "state": ["CONFIRMED"] * len(dates)},
     }))
     v = sl.view()
     by = {r["symbol"]: r for r in v["rows"]}
-    assert by["LOWQ"]["priority"] == 6 and not by["LOWQ"]["in_queue"]
+    assert by["LOWL"]["priority"] == 6 and not by["LOWL"]["in_queue"]
     assert by["UCLOCK"]["priority"] == 6 and not by["UCLOCK"]["in_queue"]
-    assert by["X_LO"]["priority"] == 7 and not by["X_LO"]["in_queue"]
-    assert by["X_HI"]["priority"] == 5 and by["X_HI"]["in_queue"] and by["X_HI"]["veto_waived"]
-    # Within P2 (A+), higher quality_score ranks BEFORE older first_date
+    assert by["X_HI"]["priority"] == 7 and not by["X_HI"]["in_queue"]
+    # Within P2 (A+), the higher leader score ranks before an older first_date (quality is ignored)
     queued_syms = [r["symbol"] for r in v["rows"] if r["in_queue"]]
-    assert queued_syms == ["GOOD_HI", "GOOD_LO", "X_HI"]
+    assert queued_syms == ["GOOD_HI", "GOOD_LO"]
 
 
 def test_sme_promoter_filter_demotes_low_promoter_breakout(monkeypatch):

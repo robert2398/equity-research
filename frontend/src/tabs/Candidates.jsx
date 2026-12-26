@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { fetchLedger, fmtPct } from '../api.js';
-import { DecideModal, LadderPill, LedgerButton, SizePill, ladderLine, ledgerEpisode } from '../components/LedgerDecide.jsx';
+import { DecideModal, LedgerButton, ledgerEpisode } from '../components/LedgerDecide.jsx';
+import { PageHead } from '../components/ui.jsx';
 
 const SCORE_COLORS = { leadership: '#4f8cff', base_quality: '#26a269', volume: '#f2a33c',
   entry_risk: '#c06ad8', sector: '#e0e6a8' };
@@ -15,111 +16,6 @@ function ScoreBar({ comps }) {
         <div key={k} style={{ width: `${(v / total) * 100}%`, background: SCORE_COLORS[k] || '#555' }} />
       ))}
     </span>
-  );
-}
-
-/** SME board: buy signals (breakout rule, sme_bull_lab.py) and the momentum research list
- * (top 10% of SME stocks by 6-month return, sme_lab.py) — both from sme_watch.py. */
-function SmeMomentum({ sm, legacy, list, onOpen }) {
-  const [ledger, setLedger] = useState(null);         // signal_ledger view (SME episodes)
-  const [decide, setDecide] = useState(null);
-  useEffect(() => { fetchLedger().then((v) => setLedger(v && !v.error ? v : null)); }, []);
-  if (!sm) {
-    return (
-      <div className="panel" style={{ overflowX: 'auto' }}>
-        {(legacy || []).length ? list(legacy, 'sme')
-          : <span className="mut small">no SME candidates today (old rules — rerun run_daily.py for the momentum watch)</span>}
-      </div>);
-  }
-  const buy = sm.buy || {};
-  const pick = (sym) => setDecide(ledgerEpisode(ledger, sym, 'sme'));
-  return (
-    <>
-    <h3 style={{ marginTop: 4 }}>SME buy signals{' '}
-      <span className={`pill ${buy.clock_ok ? 'green' : 'grey'}`} title="main-market bull clock; the rule is tested only in washout / early bull">
-        clock {(buy.clock || '–').toLowerCase()}</span>{' '}
-      <LadderPill ladder={buy.ladder} /></h3>
-    <div className="panel" style={{ overflowX: 'auto' }}>
-      {buy.error ? <span className="neg small">SME buy rule skipped: {buy.error}</span> : <>
-        <div className="small" style={{ marginBottom: 6 }}>{buy.rule}</div>
-        {buy.ladder && <div className="small" style={{ marginBottom: 6 }}>Market ladder: {ladderLine(buy.ladder)}.
-          Each buy shows the size for today&apos;s rung; earlier buys are topped up in the Signal Ledger when the market climbs.</div>}
-        <table>
-          <thead><tr>
-            <th>Status</th><th title="V2 SME Quality Score (0-100): tight 120d base + non-extended + breakout volume + promoter holding + balance sheet">Score</th>
-            <th>Symbol</th><th title="breakout session · sessions ago">Breakout</th>
-            <th title="prior 1-year closing high, as quoted today">Pivot ₹</th><th>Close ₹</th>
-            <th title="close vs the pivot (buys) · distance up to the pivot (basing)">vs pivot</th>
-            <th title="breakout-day volume vs its 50-day median (min 2.0x)">Vol</th><th title="median daily traded value, 60 sessions">Liquidity ₹cr</th>
-            <th title="6-month return rank among eligible SME stocks">RS vs SME</th>
-            <th title="track it in the Signal Ledger (tagged SME, priority P4)">Ledger</th>
-          </tr></thead>
-          <tbody>
-            {[...(buy.signals || []), ...(buy.basing || [])].map((n) => (
-              <tr key={n.symbol} onClick={() => onOpen(n.symbol)}>
-                <td><span className={`pill ${n.status === 'BUY' ? 'green' : n.status === 'BREAKOUT' ? 'amber' : n.status === 'FAILED' ? 'red' : 'grey'}`}
-                  title={n.why_not || (n.status === 'BASING' ? 'listed > 1 year, within 10% below its pivot — a breakout on 2.0x volume would make it a buy' : 'buy window open')}>
-                  {n.status.toLowerCase()}</span> <SizePill r={n} /></td>
-                <td title={n.warnings?.length ? n.warnings.join(' · ') : 'V2 SME Quality Score (0-100)'}>
-                  {n.score != null ? <b className={n.score >= 55 ? 'pos' : ''}>{Math.round(n.score)}</b> : <span className="mut">–</span>}
-                </td>
-                <td>{n.symbol}
-                  {!!n.warnings?.length && <span className="pill amber" style={{ marginLeft: 4 }} title={n.warnings.join(' · ')}>{n.t2t ? 'T2T' : '!'}</span>}
-                </td>
-                <td>{n.breakout_date ? `${n.breakout_date} · ${n.sessions_ago}d` : '–'}</td>
-                <td>{n.pivot ?? '–'}</td><td>{n.close ?? '–'}</td>
-                <td className={n.status === 'BASING' ? 'mut' : (n.vs_pivot >= 0 ? 'pos' : 'neg')}>
-                  {n.status === 'BASING' ? `${fmtPct(n.to_pivot, 0)} to go` : fmtPct(n.vs_pivot, 0)}</td>
-                <td>{n.vratio != null ? `${n.vratio}x` : '–'}</td><td>{n.turnover_cr ?? '–'}</td>
-                <td>{n.rs_sme != null ? Math.round(n.rs_sme) : '–'}</td>
-                <td onClick={(e) => e.stopPropagation()}>
-                  {ledger && n.status === 'BUY' && <LedgerButton entry={ledgerEpisode(ledger, n.symbol, 'sme')}
-                    onClick={() => pick(n.symbol)} />}
-                </td>
-              </tr>
-            ))}
-            {!(buy.signals || []).length && !(buy.basing || []).length
-              && <tr><td colSpan={11} className="mut">no SME breakouts or bases today</td></tr>}
-          </tbody>
-        </table>
-        <div className="small" style={{ marginTop: 6 }}>{buy.note}</div>
-      </>}
-    </div>
-    <h3>SME momentum <span className="pill amber">research list, not a buy</span></h3>
-    <div className="panel" style={{ overflowX: 'auto' }}>
-      <div className="small" style={{ marginBottom: 6 }}>{sm.rule} · {sm.eligible} eligible SME stocks</div>
-      <table>
-        <thead><tr>
-          <th>Symbol</th><th title="6-month return rank among eligible SME stocks">RS vs SME</th><th>6M</th>
-          <th>Close ₹</th><th title="median daily traded value, 60 sessions">Liquidity ₹cr</th>
-          <th title="20-day vs prior 120-day median traded value">Turnover accel</th><th>Off 52w high</th><th>&gt; 50-DMA</th>
-          <th title="its SME buy episode in the Signal Ledger, if it has one">Ledger</th>
-        </tr></thead>
-        <tbody>
-          {(sm.names || []).map((n) => (
-            <tr key={n.symbol} onClick={() => onOpen(n.symbol)}>
-              <td>{n.symbol}</td><td><b>{Math.round(n.rs_sme)}</b></td>
-              <td className={n.ret6m >= 0 ? 'pos' : 'neg'}>{fmtPct(n.ret6m, 0)}</td>
-              <td>{n.close}</td><td>{n.turnover_cr}</td>
-              <td>{n.turnover_accel != null ? `${n.turnover_accel}x` : '–'}</td>
-              <td className="neg">{fmtPct(n.off_high, 0)}</td>
-              <td>{n.above_ma50 ? '✓' : '–'}</td>
-              <td onClick={(e) => e.stopPropagation()}>
-                {ledger && <LedgerButton entry={ledgerEpisode(ledger, n.symbol, 'sme')}
-                  onClick={() => pick(n.symbol)} />}
-              </td>
-            </tr>
-          ))}
-          {!(sm.names || []).length && <tr><td colSpan={9} className="mut">no SME names today</td></tr>}
-        </tbody>
-      </table>
-      <div className="small" style={{ marginTop: 6 }}>{sm.note}</div>
-    </div>
-    {decide && ledger && (
-      <DecideModal row={decide} asOf={ledger.sme_as_of || ledger.as_of} onClose={() => setDecide(null)}
-        onSaved={(v) => { setLedger(v); setDecide(null); }} />
-    )}
-    </>
   );
 }
 
@@ -192,15 +88,10 @@ export default function Candidates({ bundle, onOpen }) {
 
   return (
     <div>
-      <h1>Candidates</h1>
-      <div className="sub">
-        bear-reversal lists (V2 rules since 1 Nov 2026, tested on the full market — reports/BEAR_LAB.md) +
-        the 4-detector scanner shortlist · click any row for full detail · * = provisional score
-        (volume points withheld)
-      </div>
+      <PageHead title="Bear reversal" sub="Strong stocks breaking out after a market stress period, and the 4-detector scanner shortlist. Click a row for the chart. * = provisional score." />
       {cand.v2?.active && (
         <div className="panel small" style={{ marginTop: 10, lineHeight: 1.5 }}>
-          <b>V2 rules:</b> setup R required (stock within 20% of its 52-week high after a market
+          <b>Rules:</b> setup R required (stock within 20% of its 52-week high after a market
           stress period; H alone was the weakest group) · actionable = breakout in the last{' '}
           {cand.v2.actionable_window || 1} sessions (entering by day 10 tested the same as day 1) with core score ≥{' '}
           {cand.v2.core_threshold}/85 · breadth gate is context only (it did not improve results) —
@@ -210,16 +101,13 @@ export default function Candidates({ bundle, onOpen }) {
         </div>
       )}
 
-      <h2>Bear-reversal — actionable ({cand.v2?.active
+      <h2>Actionable ({cand.v2?.active
         ? `breakouts of the last ${cand.v2.actionable_window} sessions with core score ≥ ${cand.v2.core_threshold}/85`
         : 'max 5, needs breadth gate + complete score ≥ 80'})</h2>
       <div className="panel" style={{ overflowX: 'auto' }}>{list(cand.actionable, 'actionable')}</div>
 
-      <h2>Bear-reversal — watchlist (max 5, never entry-ready)</h2>
+      <h2>Watchlist (max 5, not entries yet)</h2>
       <div className="panel" style={{ overflowX: 'auto' }}>{list(cand.watch, 'watch')}</div>
-
-      <h2>SME board</h2>
-      <SmeMomentum sm={cand.sme_momentum} legacy={cand.sme_watch} list={list} onOpen={onOpen} />
 
       <h2>Scanner setups (4 detectors, liquid universe)</h2>
       <div className="controls">

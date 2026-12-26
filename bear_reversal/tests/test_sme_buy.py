@@ -112,6 +112,22 @@ def test_breakout_needs_a_seasoned_stock_and_volume():
     assert not sw.buy_features(w)["breakout"].any().any()
 
 
+def test_stock_that_moved_to_the_main_board_gets_its_own_lane(ledger_paths):
+    """Next Bull needs a year of main-board history, so lane M covers the year after the move."""
+    w = _panel()
+    w["is_sme"].iloc[BO - 20:, 0] = False                       # AAA moves up 20 sessions before BO
+    f = sw.buy_features(w)
+    assert f["migrant"]["AAA"].iat[BO] and not f["breakout"]["AAA"].any()
+    clock = pd.Series("WASHOUT", index=w["close"].index)
+    r = sw.buys(w, BO + 2, "WASHOUT", clock)["signals"][0]
+    assert (r["symbol"], r["lane"], r["status"]) == ("AAA", "M", "SECOND")
+    w5 = {k: v.iloc[:BO + 5] for k, v in w.items()}
+    eps, _ = sl._sme_breakout_episodes(w5, clock[:BO + 5])
+    assert [e["migrant"] for e in eps] == [True] and sl._priority({**eps[0], "board": "sme"}) == sl.SECOND_PRIORITY
+    w["is_sme"].iloc[:, 0] = False                               # never on the SME board: not lane M
+    assert not sw.buy_features(w)["migrant"].to_numpy().any()
+
+
 def test_buy_list_window_follows_the_clock():
     w = _panel()
     dates = w["close"].index

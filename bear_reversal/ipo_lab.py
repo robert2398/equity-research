@@ -57,7 +57,10 @@ LG_MAX = 0.30                # listing-day gain (close vs issue price) below thi
 GOOD_CLOCK = ("WASHOUT", "EARLY BULL")
 CLOCKS = ["WASHOUT", "EARLY BULL", "BROAD BULL", "NEUTRAL"]
 # the scanner's rules: A = SME board, B = main board < Rs 5,000 cr, each in its tested phases
-RULE_CLOCK = {"A": ("WASHOUT", "EARLY BULL", "BROAD BULL"), "B": ("EARLY BULL",)}
+# H = SME board after a hot listing (>= LG_MAX), R = an SME's later base in its first year: both
+# lost money in a broad bull or neutral market, so they count in a washout / early bull only
+RULE_CLOCK = {"A": ("WASHOUT", "EARLY BULL", "BROAD BULL"), "B": ("EARLY BULL",),
+              "H": ("WASHOUT", "EARLY BULL"), "R": ("WASHOUT", "EARLY BULL")}
 SMALL_MAIN = 5000
 PHASES = ["pre", "early", "mid", "late", "after"]
 PHASE_NAME = {"pre": "6m before the low", "early": "first 6 months", "mid": "months 6-12",
@@ -176,6 +179,34 @@ def breakout(c, h, tv, min_base=MIN_BASE, vol=VOL):
                 depth = 1 - np.nanmin(c[:t]) / hi[t - 1]
                 return t, float(depth)
     return None, None
+
+
+REBASE_GAP = 40              # sessions without a breakout day before the next one counts as a later base
+
+
+def breakout_days(c, h, tv, min_base=MIN_BASE, vol=VOL) -> list[int]:
+    """Every session of the first year that closes above all earlier highs on volume."""
+    hi = np.maximum.accumulate(h)
+    out = []
+    for t in range(min_base, min(len(c), WINDOW + 1)):
+        if c[t] > hi[t - 1]:
+            med = np.nanmedian(tv[max(0, t - 20):t])
+            if np.isfinite(med) and med > 0 and tv[t] >= vol * med:
+                out.append(t)
+    return out
+
+
+def breakouts(c, h, tv, min_base=MIN_BASE, vol=VOL) -> list[tuple[int, float]]:
+    """Every breakout that counts: the first one (same as breakout()) and each later one that
+    comes more than REBASE_GAP sessions after the last breakout day. [(t, base depth)]"""
+    hi = np.maximum.accumulate(h)
+    out, last = [], None
+    for t in breakout_days(c, h, tv, min_base, vol):
+        if last is None or t - last > REBASE_GAP:
+            lo = 0 if last is None else last
+            out.append((t, float(1 - np.nanmin(c[lo:t]) / hi[t - 1])))
+        last = t
+    return out
 
 
 def events(ipo: dict, mkt: pd.DataFrame, R: dict) -> pd.DataFrame:

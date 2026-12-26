@@ -149,11 +149,16 @@ def build(w: dict) -> pd.DataFrame:
     return wide.ffill().bfill()
 
 
+def _panel_columns() -> list[str]:
+    import pyarrow.parquet as pq
+    return pq.read_schema(PANEL).names
+
+
 def load(w: dict, refresh: bool = False) -> pd.DataFrame:
     """Market cap in Rs crore (date x key); NaN where no NSE share count exists."""
     if refresh or not PANEL.exists() or (
             RAW.exists() and max((p.stat().st_mtime for p in RAW.glob("*.parquet")), default=0)
-            > PANEL.stat().st_mtime):
+            > PANEL.stat().st_mtime) or not w["close"].columns.isin(_panel_columns()).all():
         PANEL.parent.mkdir(parents=True, exist_ok=True)
         build(w).to_parquet(PANEL)
     sh = (pd.read_parquet(PANEL)

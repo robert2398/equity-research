@@ -27,15 +27,17 @@ python bear_reversal/fetch_extras.py
 
 `run_daily.py` exports `ui_data/bundle.json` automatically; `serve_ui.py` is a
 zero-dependency server (static React build + JSON APIs). The dashboard lives in
-`frontend/` (Vite + React + Recharts + TradingView lightweight-charts) with six
-tabs: Overview (verdict banner, regime, stat cards), Market Breadth (MA20/50/200
-participation, net-advance EMAs, new highs/lows; 1M/3M/all ranges), Sectors
-(heatmap + full rotation table + sector-vs-Nifty RS chart), Top Movers (top 50
-gainers / top 20 losers grouped by sector, 1W/1M/3M, liquid-only filter), Stock
-Detail (candles + MAs + volume, RS vs Nifty 500 / Midcap 150 / Smallcap 250
-normalized or raw, candidate & setup cards), and Candidates (bear-reversal
-actionable/watch with score-component bars + the 4-detector scanner setups with
-freshness and matrix priorities). Rebuild after frontend edits with
+`frontend/` (Vite + React + Recharts + TradingView lightweight-charts). Pages:
+
+- **Daily:** Today (market, new signals in buying order, holdings and stops, names close to a signal, data
+  health) and Ledger.
+- **Find stocks:** Next Bull, IPO, SME, Bear reversal, Stock chart.
+- **Market:** Overview, Breadth, Sectors, Top movers.
+- **Intraday:** F&O Assistant.
+- **Research:** Evidence (what the rules did in tests), Week view, Sector rotation, Past top movers, Big movers.
+
+Each page has its own link (`#today`, `#ipo`, ...). Bear reversal, Overview, Sectors and Top movers use Kite
+candles and say so when those are old; the other scans use the exchange price files. Rebuild after frontend edits with
 `cd frontend && npm run build`; dev mode: `npm run dev` (proxies /api to :8123).
 
 Output, every run:
@@ -62,10 +64,20 @@ python bear_reversal/next_bull_watch.py
 
 `run_daily.py` refreshes the watch every day: the **bull clock** (share of all NSE stocks
 above their 200-DMA: WASHOUT / EARLY BULL / BROAD BULL / NEUTRAL), **bagger signals**
-(close ≤ ₹200 · 6-month RS rank ≥ 90 · turnover accelerating ≥ 1.5x; tier A at RS ≥ 95;
+(close ≤ ₹200 · 6-month RS rank ≥ 90 · turnover accelerating ≥ 1.5x;
 **S** = market cap ≤ ₹1,000 cr) and a **warming** list. Market cap comes from
 `bagger_mcap.py`: NSE's daily MCAP file (shares outstanding, 2024+), one per month, restated to
 today's split/bonus basis and carried back for history.
+
+**Leader score (`leader_score.py`, 26 Dec 2026).** 0-100: cheap on sales (40), strong industry (40), growing
+sales (20). Grades A+ and A need 50; it replaced the V2 quality score there. In 2016-24 it kept 24 of the 25
+A+ / A signals that reached 5x (the old score kept 19) from the same number of signals. It has not been shown to
+make a 20-stock book earn more. Test: `python bear_reversal/leader_lab.py` -> `reports/LEADER_LAB.md` and the
+Evidence page. Summary: `docs/SCAN_AUDIT_2026-12-26.md`.
+
+**Data health (`data_health.py`).** The daily run downloads the ISIN files and the split record, then checks
+how old every source is and lists falls that look like a missed split. Result: `ui_data/data_health.json`,
+shown on Today.
 
 **Market cap vs the ₹200 price rule (lab, 31 Oct).** Swapping the price rule for a market-cap
 cap made the signal worse at the same breadth: cap ≤ ₹2,000 cr gave a 10x lift of 5.2x / 4.0x,
@@ -81,13 +93,13 @@ delisted before 2024 have no cap, so these comparisons are made on the known-cap
 - **Queue:** new, live P1–P5 Next Bull / SME / IPO signals plus actionable bear-reversal breakouts (labelled BR), with a first signal aged 0–4 sessions on the source scanner's calendar. Newer market sessions still age a stale snapshot. Each SME breakout has its own first-signal date; only the current buy window automatically enters the queue. **Wait and Researching decisions always stay in Queue until marked Passed, Bought or Exited**, regardless of age, grade or scanner eligibility, and have separate Wait and Researching tabs. Only New entries can expire automatically. The queue card shows counts by source. Other P6/P7 and older signals remain in the other views.
 - **Comments:** saving a new comment records a UTC timestamp and preserves earlier comments. Comments and ledger rows show the most recent comment first; undated rows follow in priority order. Legacy comments with a recorded buy date have been backfilled with that date and display “buy date” without a time. Comments without a buy date remain undated. The comment editor has a full-screen toggle (Escape restores its normal size), and displays recorded timestamps in the browser's local timezone.
 - **The tab shows:**
-  - the fresh-signal queue, newest comment first, then priority: P1 Next Bull grade A+, P2 grade A, P3 IPO A, P4 SME BUY, P5 IPO B. P6 grade B (clock not ready) and P7 grade X (hard veto) remain in other views. A main-board episode is graded on its first signal, or on today's session while it is on today's list, with the fundamentals known that day; `?` on the grade = no fundamentals on file, so the fundamental vetoes were not checked. The small-cap / RS ≥ 95 tags are shown but no longer set the priority;
+  - the fresh-signal queue, newest comment first, then priority: P1 IPO A, P2 Next Bull grade A+, P3 grade A, P4 SME BUY, P5 IPO B. P6 grade B (clock not ready) or leader score under 50, and P7 grade X, remain in other views. The **second list** (label 2nd: IPO rules H and R, SMEs that just moved to the main board) is tracked but never queued: in tests a 20-stock book held fewer 5x winners with it, and earned less when it took slots from the main setups; A main-board episode is graded on its first signal, or on today's session while it is on today's list, with the fundamentals known that day; `?` on the grade = no fundamentals on file, so the fundamental vetoes were not checked. The small-cap / RS ≥ 95 tags are shown but no longer set the priority;
   - free slots;
   - for holdings: return and the trailing stop (close 50% below the highest close since your buy, on split-adjusted closes), with an alert when it is hit;
   - expired episodes.
 - **Pass notes are deliberate data:** later they let us test whether fundamental filters add lift.
-- **IPO buy signals** (tagged IPO A / IPO B, priority P3 / P5, ids `IPO.<symbol>:<signal date>`): `ipo_watch.py` writes `ui_data/signal_ledger_ipo.json`, one episode per IPO breakout that passed the IPO lab's rule on its signal day (tier, listing gain < 30%, bull clock that day). "On list" = inside the 10-session buy window under today's clock. "+ Ledger" is on the IPO Watch table. They queue where they sit on the common yardstick: IPO A after grades A+ / A, IPO B after the SME BUY.
-- **SME episodes** (tagged SME, priority P4, ids `SME.<symbol>:<breakout date>`): the daily scan writes `ui_data/signal_ledger_sme.json`, one episode per qualifying breakout from the same features as Candidates (`sme_watch.buy_features` / `buys`). "On list" = the latest breakout is within 10 sessions, the clock qualifies, and price has not fallen more than 10% below the pivot. Repeat breakouts start a fresh episode; superseded or failed windows do not queue. Legacy episodes with decisions are retained. "+ Ledger" is on the Candidates SME buy signals table. A bought SME uses the same trailing stop and takes a slot.
+- **IPO buy signals** (tagged IPO A / IPO B, priority P1 / P5, ids `IPO.<symbol>:<signal date>`): `ipo_watch.py` writes `ui_data/signal_ledger_ipo.json`, one episode per IPO breakout that passed the IPO lab's rule on its signal day (tier, listing gain < 30%, bull clock that day). "On list" = inside the 10-session buy window under today's clock. "+ Ledger" is on the IPO Watch table. IPO A leads the queue; IPO B comes after the SME BUY.
+- **SME episodes** (tagged SME, priority P4, ids `SME.<symbol>:<breakout date>`): the daily scan writes `ui_data/signal_ledger_sme.json`, one episode per qualifying breakout from the same features as the SME page (`sme_watch.buy_features` / `buys`). "On list" = the latest breakout is within 10 sessions, the clock qualifies, and price has not fallen more than 10% below the pivot. Repeat breakouts start a fresh episode; superseded or failed windows do not queue. Legacy episodes with decisions are retained. "+ Ledger" is on the SME page. A bought SME uses the same trailing stop and takes a slot.
 - **Bear-reversal episodes** (tag BR, ids `BEAR.<symbol>:<trigger date>`): UI export writes `ui_data/signal_ledger_bear.json` from the Candidates actionable list. The trigger date sets freshness; watchlist entries do not create buy signals. These use their Candidates core-score rule independently of Next Bull grades. Decisions and historical episodes remain available after a signal drops off the actionable list. "+ Ledger" is on the actionable table.
 
 **Biggest past baggers.** `python bear_reversal/bagger_history.py` writes `docs/BIGGEST_BAGGERS.md`: the top buyable bottom→peak runs (`--top 50` now) (peak within 3 years) since 2014, when the BAGGER SIGNAL first fired in each and how much was left, why it missed the others, and a blank fundamentals worksheet per stock. It refuses to overwrite that file once you have filled it in (`--force` / `--out PATH`).
@@ -300,12 +312,8 @@ far breadth (share of stocks above their 200-DMA) has recovered:
 - **Recording a top-up** (Decide pop-up): pick the new size and the top-up price; it is averaged
   into the buy price by size and each tranche is kept. A pilot uses a quarter of a slot. Holdings
   bought before the ladder count as full positions.
-- **Vetoed names are sized once the market has proved itself** (11 Nov 2026). A grade X name is
-  still a skip in a washout or attempt. In prove it / confirmed, a name with one hard veto is taken
-  at half the rung's size (¼ / ½) and queues at P5; two or more vetoes stay a skip. In those
-  rungs, 2020-24, grade X made a median +47% with 58% doubling (146 trades) and was 16 of the 34
-  trades that reached 5x and 5 of the 7 that reached 10x. Only 8 such trades exist before 2020
-  (median −30%). Settings: `ladder.veto` in `bear_reversal.yaml`.
+- **Vetoed names are never bought.** From 11 Nov to 26 Dec 2026 a grade X name with one hard veto was taken at
+  half size in prove it / confirmed. It made no clear difference to a 20-stock book (`leader_lab.py`), so it was dropped.
 - **IPO signals are not sized** by default: the IPO rule was not regime-sensitive in the audit.
   Add `ipo` to `ladder.apply_to` in `bear_reversal.yaml` to size them too.
 - **The sizes are untested defaults** (`ladder.size`), and the ladder rests on three or four real

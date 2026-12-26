@@ -64,8 +64,11 @@ def test_scanner_status_and_rules():
     c, h, tv = base_then_break()
     g = _frame(c, h, tv)
     assert watch._row(_ipo(), g, "WASHOUT")["status"] == "BUY"
-    r = watch._row(_ipo(gain=0.6), g, "WASHOUT")                          # hot listing
+    r = watch._row(_ipo(gain=0.6), g, "WASHOUT")                          # hot listing: rule H
+    assert (r["status"], r["tier"]) == ("SECOND", "H")                  # for free slots only
+    r = watch._row(_ipo(gain=0.6), g, "BROAD BULL")                       # ... early in a run only
     assert r["status"] == "BREAKOUT" and r["why_not"]
+    assert watch._row(_ipo(), g, "BROAD BULL")["status"] == "BUY"          # rule A still counts there
     assert watch._row(_ipo(), g, "NEUTRAL")["status"] == "BREAKOUT"        # clock outside rule A
     main = _ipo(board="MAIN", mcap=2000)
     # Main-board Rule B requires >= 25 sessions (post 30d anchor lock-in unlock)
@@ -118,14 +121,16 @@ def test_ledger_episodes_follow_the_rule_on_the_signal_day(monkeypatch):
                                   "close_raw": c}) for s in table["symbol"]])
     clk = pd.Series("WASHOUT", index=d)
     dates, eps = watch.ledger_episodes({"table": table, "prices": px}, clk, "WASHOUT")
-    assert [e["id"] for e in eps] == [f"IPO.SMEA:{d[26].date()}"]   # B needs early bull
-    e = eps[0]
+    by = {x["symbol"]: x for x in eps}
+    assert {s: x["ipo_tier"] for s, x in by.items()} == {"SMEA": "A", "HOT": "H"}   # B needs early bull
+    e = by["SMEA"]
+    assert e["id"] == f"IPO.SMEA:{d[26].date()}"
     assert e["ipo_tier"] == "A" and e["on_list_today"] and e["first_price"] == 125.0
     assert dates[e["start"]] == str(d[26].date()) and len(e["close"]) == 2
     _, eps = watch.ledger_episodes({"table": table, "prices": px},
                                    pd.Series("EARLY BULL", index=d), "WASHOUT")
     by = {x["symbol"]: x for x in eps}
-    assert set(by) == {"SMEA", "MAINB"} and not by["MAINB"]["on_list_today"]   # clock moved on
+    assert set(by) == {"SMEA", "HOT", "MAINB"} and not by["MAINB"]["on_list_today"]   # clock moved on
 
 
 def test_rank_score_prefers_small_calm_listings():
@@ -142,8 +147,9 @@ def test_scanner_order_rule_then_rank_then_fresh():
     rows = [{"status": "BASING", "tier": "A", "rank": 90, "to_pivot": 0.10, "listing_date": "2026-01-01"},
             {"status": "BASING", "tier": "A", "rank": 10, "to_pivot": 0.02, "listing_date": "2026-01-01"},
             {"status": "BUY", "tier": "B", "rank": 99, "signal_age": 1, "listing_date": "2026-01-01"},
+            {"status": "SECOND", "tier": "H", "rank": 95, "signal_age": 1, "listing_date": "2026-01-01"},
             {"status": "BUY", "tier": "A", "rank": 30, "signal_age": 1, "listing_date": "2026-01-01"},
             {"status": "BUY", "tier": "A", "rank": 80, "signal_age": 9, "listing_date": "2026-01-01"}]
     out = sorted(rows, key=watch.sort_key)
     assert [(r["status"], r["tier"], r["rank"]) for r in out] == [
-        ("BUY", "A", 80), ("BUY", "A", 30), ("BUY", "B", 99), ("BASING", "A", 10), ("BASING", "A", 90)]
+        ("BUY", "A", 80), ("BUY", "A", 30), ("BUY", "B", 99), ("SECOND", "H", 95), ("BASING", "A", 10), ("BASING", "A", 90)]

@@ -37,6 +37,7 @@ FIELDS = ("open", "high", "low", "close", "turnover")
 MAINBOARD = {"EQ", "BE", "BZ", "BT"}
 FUND_SUFFIXES = ("IETF", "ETF", "BEES", "GOLDF", "GOLDHALF", "GOLD", "NIFTY",
                  "MON100", "MOM50", "MOM100", "LIQUID")
+NEW_PREFIX = "NEW:"                  # temporary key of a stock whose ISIN is not on file yet
 
 
 def _sources():
@@ -45,26 +46,71 @@ def _sources():
     return s.raw_dir / "bhavcopy", s.processed_dir / "bhavcopy_panel.parquet"
 
 
+def _ipo_symbols() -> set[str]:
+    """Main-board symbols on NSE's cached new-issue list (ipo_data.py downloads it)."""
+    p = HERE / "state" / "ipo" / "nse_past_issues.json"
+    if not p.exists():
+        return set()
+    return {str(r.get("symbol") or "").strip().upper()
+            for r in json.loads(p.read_text(encoding="utf-8"))
+            if r.get("securityType") in ("EQ", "BE", "Equity")}
+
+
+def identify_new(pn: pd.DataFrame, isin_of: pd.Series, ipo: set[str]) -> dict[str, str]:
+    """Identity for main-board symbols the ISIN files have not seen yet: {symbol: isin}.
+
+    `pn` = every NSE line (date, symbol, series, prev_close, close). sec_bhavdata_full has no
+    ISIN, so a stock that lists, is renamed or moves up from the SME board after the last ISIN
+    file used to vanish from every scan. Until its ISIN file arrives a symbol counts when it is
+      * a rename: an old symbol stopped trading the session before, at exactly this symbol's
+        previous close -> it keeps the old ISIN and with it the price history;
+      * on NSE's new-issue list, or it traded on the SME board before -> "NEW:<symbol>".
+    Everything else (ETFs, rights entitlements, demerged lines) stays out."""
+    pn = pn[pn["series"].isin(MAINBOARD | {"SM", "ST"})]
+    main = pn[pn["series"].isin(MAINBOARD) & ~pn["symbol"].isin(isin_of.index)]
+    if main.empty:
+        return {}
+    first = main.sort_values("date").drop_duplicates("symbol").set_index("symbol")
+    was_sme = set(pn.loc[pn["series"].isin({"SM", "ST"}), "symbol"])
+    ends = pn.sort_values("date").drop_duplicates("symbol", keep="last").set_index("symbol")
+    ends = ends[ends.index.isin(isin_of.index)]
+    days = np.sort(pn["date"].unique())
+    out = {}
+    for sym, r in first.iterrows():
+        if sym in was_sme or sym in ipo:
+            out[sym] = NEW_PREFIX + sym
+            continue
+        i = days.searchsorted(np.datetime64(r["date"])) - 1
+        if i < 0:
+            continue
+        old = ends[(ends["date"] == days[i]) & ((ends["close"] - r["prev_close"]).abs() < 0.006)]
+        if len(old) == 1:
+            out[sym] = isin_of[old.index[0]]
+    return out
+
+
 def _load_raw() -> pd.DataFrame:
     root, panel_path = _sources()
     files = sorted(root.glob("*/*.parquet"))
     raw = pd.concat((pd.read_parquet(f) for f in files), ignore_index=True)
     raw = raw[raw["isin"].astype(str).str.startswith("INE")]
-    last = raw["date"].max()
-    # append newer sessions from the sec_bhavdata_full panel (ISIN via latest symbol map)
+    # sessions without an ISIN file come from the sec_bhavdata_full panel (ISIN via the latest
+    # symbol map, else identify_new)
     if panel_path.exists():
         pn = pd.read_parquet(panel_path, columns=["date", "symbol", "series", "prev_close", "open",
                                                   "high", "low", "close", "quantity",
                                                   "turnover_inr"])
-        pn = pn[(pn["date"] > last) & pn["series"].isin(MAINBOARD)]
         isin_of = (raw.sort_values("date").drop_duplicates("symbol", keep="last")
                       .set_index("symbol")["isin"])
-        pn = pn.assign(isin=pn["symbol"].map(isin_of)).dropna(subset=["isin"])
+        pn = pn[pn["date"] > raw["date"].max() - pd.Timedelta(days=400)]
+        new = identify_new(pn, isin_of, _ipo_symbols())
+        pn = pn[~pn["date"].isin(raw["date"].unique()) & pn["series"].isin(MAINBOARD)]
+        pn = pn.assign(isin=pn["symbol"].map({**isin_of.to_dict(), **new})).dropna(subset=["isin"])
         pn = pn.rename(columns={"prev_close": "prevclose", "quantity": "volume",
                                 "turnover_inr": "turnover"})
         raw = pd.concat([raw, pn[raw.columns.intersection(pn.columns)]], ignore_index=True)
     raw["date"] = pd.to_datetime(raw["date"]).astype("datetime64[ns]")
-    raw["key"] = raw["isin"].str[:9]
+    raw["key"] = raw["isin"].where(raw["isin"].str.startswith(NEW_PREFIX), raw["isin"].str[:9])
     return (raw.sort_values("turnover", ascending=False)
                .drop_duplicates(["date", "key"]).sort_values(["key", "date"])
                .reset_index(drop=True))
@@ -73,7 +119,9 @@ def _load_raw() -> pd.DataFrame:
 def _stamp() -> dict:
     root, panel_path = _sources()
     newest = max((f.stat().st_mtime for f in root.glob("*/*.parquet")), default=0)
+    from scanner.data.corporate_actions import cache_dir
     return {"raw_mtime": newest,
+            "actions_mtime": max((f.stat().st_mtime for f in cache_dir().glob("*.json")), default=0),
             "panel_mtime": panel_path.stat().st_mtime if panel_path.exists() else 0}
 
 
@@ -110,6 +158,9 @@ def build(force: bool = False) -> Path:
         d.to_parquet(CACHE / "deliv.parquet")
     pd.DataFrame({"key": names.index, "symbol": names.to_numpy()}).to_parquet(
         CACHE / "keys.parquet", index=False)
+    # every (symbol, key) pair with its first session: ipo_data.py matches listings with it
+    (raw.groupby(["symbol", "key"], as_index=False)["date"].min()
+        .to_parquet(CACHE / "symbol_keys.parquet", index=False))
     n_adj = int((adj["factor"] != 1.0).sum())
     stamp_path.write_text(json.dumps(stamp))
     (CACHE / "summary.json").write_text(json.dumps({
@@ -122,7 +173,7 @@ def load() -> dict[str, pd.DataFrame]:
     """{'close','high','low','open','turnover','deliv','close_raw','mcap'} wide frames +
     'symbol' Series(key->sym). close_raw = the unadjusted price quoted on that day; mcap =
     market cap in Rs crore (bagger_mcap.py; None before its first download)."""
-    if not (CACHE / "close_raw.parquet").exists():
+    if not (CACHE / "symbol_keys.parquet").exists():
         build(force=True)
     build()
     out = {c: pd.read_parquet(CACHE / f"{c}.parquet") for c in FIELDS}

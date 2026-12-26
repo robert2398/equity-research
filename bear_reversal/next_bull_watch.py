@@ -25,8 +25,6 @@ Outputs (all watch/research — no orders):
   ladder   market_ladder.py: the rung the recovery has reached (washout / attempt / prove it /
            confirmed) and the position size for it. Grade A+ / A signals carry stage and size;
            the ladder never changes a grade. Top-ups of earlier signals are in the signal ledger.
-           Grade X names with one hard veto are also sized (smaller, veto_waived) once the market
-           is in prove it / confirmed: there they held about half of the eventual 5x winners.
 """
 from __future__ import annotations
 
@@ -75,8 +73,9 @@ def _score(df: pd.DataFrame, graded: pd.DataFrame | None = None) -> pd.Series:
     return score_nextbull(merged)
 
 
-def _graded(df: pd.DataFrame, when, phase: str) -> pd.DataFrame:
-    """Fundamentals known today + the Next Bull lab's grade (nextbull_lab.grade): A+ / A / B / X.
+def _graded(df: pd.DataFrame, when, phase: str, group: pd.DataFrame | None = None) -> pd.DataFrame:
+    """Fundamentals known today + the Next Bull lab's grade (nextbull_lab.grade): A+ / A / B / X,
+    and the leader score (leader_score.py) from `group` = today's industry strength.
     Screener pages are fetched only for listed names missing from the store or older than
     FUND_MAX_AGE days (~3 s each, cached as JSON)."""
     from nextbull_lab import fund_features, grade
@@ -94,18 +93,24 @@ def _graded(df: pd.DataFrame, when, phase: str) -> pd.DataFrame:
     X = df.assign(date=pd.Timestamp(when)).reset_index(names="key")
     F = fund_features(X).set_index("key")
     G = grade(F, phase)
-    keep = ["has_fund", "fy", "sales_g", "np", "opm", "roce", "de", "prom", "prom_chg", "inst", "pe", "ps",
-            "pb", "cfo3_neg"]
-    return pd.concat([F[[k for k in keep if k in F]], G], axis=1)
+    keep = ["has_fund", "fy", "sales_g", "sales_cagr3", "np", "opm", "roce", "de", "prom", "prom_chg",
+            "inst", "pe", "ps", "pb", "cfo3_neg"]
+    out = pd.concat([F[[k for k in keep if k in F]], G], axis=1)
+    from leader_score import leader_note, leader_parts, score_leader
+    if group is not None:
+        out = out.join(group)
+    parts = leader_parts(out)
+    out["leader_score"] = score_leader(out)
+    out["leader_value"], out["leader_group"], out["leader_growth"] = (
+        parts[k].round(1) for k in ("value", "group", "growth"))
+    out["leader_note"] = [leader_note(r) for r in out.to_dict("records")]
+    return out
 
 
 def _warnings(r: dict) -> list[str]:
-    from quality_score import NB_MIN_QUALITY
     w = []
     if r.get("uc_signal"):
         w.append("upper-circuit locked")
-    if r.get("score") is not None and r["score"] < NB_MIN_QUALITY:
-        w.append(f"quality {r['score']:.0f} < {NB_MIN_QUALITY:.0f}")
     if r.get("above50") is False:
         w.append("below 50-DMA")
     if r.get("above200") is False:
@@ -133,7 +138,7 @@ def _rows(df: pd.DataFrame, days_on: pd.Series | None = None, graded: pd.DataFra
         out = pd.concat([out, g.drop(columns=["vetoes", "boosters"])], axis=1)
         out["vetoes"], out["boosters"] = g["vetoes"], g["boosters"]
         out["_g"] = out["grade"].map({"A+": 0, "A": 1, "B": 2, "X": 3}).fillna(4)
-        out = out.sort_values(["_g", "score"], ascending=[True, False]).drop(columns="_g")
+        out = out.sort_values(["_g", "leader_score"], ascending=[True, False]).drop(columns="_g")
     else:
         out = out.sort_values("score", ascending=False)
     recs = json.loads(out.round(3).to_json(orient="records"))
@@ -181,6 +186,57 @@ def _grading_summary() -> dict | None:
             "boosters": list(BOOSTERS), "evidence": ev, "evidence_halves": ev_halves}
 
 
+def _decide(r: dict, size: dict | None) -> None:
+    """action = BUY / WAIT / SKIP and a plain reason, in place. BUY = grade A+ or A with a leader
+    score of LEADER_MIN or more, sized by the market ladder. Grade X (a hard veto) is always a skip."""
+    from leader_score import LEADER_MIN
+    ls, uc, g = r.get("leader_score"), bool(r.get("uc_signal")), r.get("grade")
+    leader = ls is None or ls >= LEADER_MIN
+    if uc:
+        action, why = "WAIT", "locked at the upper circuit today: it cannot be bought at this price"
+    elif g in ("A+", "A") and leader:
+        action, why = "BUY", f"grade {g} and leader score {ls:.0f}" if ls is not None else f"grade {g}"
+        if size:
+            r.update(size)
+    elif g in ("A+", "A"):
+        action, why = "SKIP", f"leader score {ls:.0f} is under {LEADER_MIN:.0f}"
+    elif g == "X":
+        action, why = "SKIP", "; ".join(r.get("vetoes") or []) or "hard veto"
+    elif g == "B":
+        action, why = "WAIT", "the market clock is not in washout / early bull"
+    else:
+        action, why = "WAIT", "not graded"
+    r["action"], r["action_why"] = action, why
+
+
+def _group_table(feats: pd.DataFrame, group: pd.DataFrame | None, top: int = 58) -> list[dict]:
+    """Broad industries by average 6-month RS rank of their eligible stocks (>= 5 of them)."""
+    if group is None or group["broad_industry"].isna().all():
+        return []
+    d = pd.DataFrame({"name": group["broad_industry"], "sector": group["sector"],
+                      "rs": feats["rs126"], "ret3m": feats["ret3m"], "above200": feats["above200"]})
+    g = d.dropna(subset=["name"]).groupby("name")
+    t = pd.DataFrame({"sector": g["sector"].first(), "n": g.size(), "rs": g["rs"].mean().round(1),
+                      "ret3m": g["ret3m"].median().round(4),
+                      "above200": g["above200"].mean().round(3),
+                      "leaders": g["rs"].agg(lambda s: int((s >= 90).sum()))})
+    t = t[t["n"] >= 5].sort_values("rs", ascending=False).head(top)
+    return json.loads(t.reset_index().to_json(orient="records"))
+
+
+def _above_cap(feats: pd.DataFrame) -> pd.Series:
+    """The same signal above the Rs 200 price line (watchlist only, see leaders_note)."""
+    from bagger_lab import SIG_ACCEL, SIG_PRICE, SIG_RS
+    return ((feats["price"] > SIG_PRICE) & (feats["rs126"] >= SIG_RS)
+            & (feats["turnover_accel"] >= SIG_ACCEL))
+
+
+LEADERS_NOTE = ("Same signal, but priced above ₹200: a watchlist, not a buy. As single trades these "
+                "leaders reached 5x about as often as the cheap ones (9% vs 2% for low scores, "
+                "2016-24), but adding them to a 20-stock book lowered its return in every period "
+                "tested, because they took slots from cheaper names.")
+
+
 def run(max_names: int = 40) -> dict:
     from bagger_data import load
     from bagger_lab import Panel, bagger_signal, warming
@@ -208,10 +264,16 @@ def run(max_names: int = 40) -> dict:
     except Exception as e:
         print(f"market ladder skipped: {type(e).__name__}: {e}")
 
-    graded = None
+    from leader_score import group_strength, refresh_labels
+    above = _above_cap(feats)
+    graded, group = None, None
     try:                                              # Next Bull lab grade (nextbull_lab.py)
-        listed = feats[sig | warming(feats)]
-        graded = _graded(listed, panel.dates[i], regime["phase"])
+        group = group_strength(feats)
+        listed = feats[sig | warming(feats) | above]
+        graded = _graded(listed, panel.dates[i], regime["phase"], group)
+        if refresh_labels():                          # pages fetched just now carry new labels
+            group = group_strength(feats)
+            graded = _graded(listed, panel.dates[i], regime["phase"], group)
     except Exception as e:
         print(f"next-bull grade skipped: {type(e).__name__}: {e}")
 
@@ -222,24 +284,15 @@ def run(max_names: int = 40) -> dict:
         print(f"signal ledger skipped: {type(e).__name__}: {e}")
     signals = _rows(feats[sig], held, graded)[:max_names]
     warm = _rows(feats[warming(feats)], None, graded)[:max_names]
-    if ladder is not None:                            # size the names the grade calls a take, and
-        from nextbull_lab import HARD_VETOES          # one-veto names once the market has proved itself
-        from quality_score import NB_MIN_QUALITY, NB_VETO_MIN_QUALITY
-        size = market_ladder.stage_for("main", ladder)
-        for r in signals:
-            sc = r.get("score")
-            uc = bool(r.get("uc_signal"))
-            if size and r.get("grade") in ("A+", "A"):
-                if not uc and (sc is None or sc >= NB_MIN_QUALITY):
-                    r.update(size)
-                else:
-                    r["quality_blocked"] = True
-            elif r.get("grade") == "X":
-                n_hard = sum(v in HARD_VETOES for v in r.get("vetoes") or [])
-                if not uc and (sc is None or sc >= NB_VETO_MIN_QUALITY):
-                    r.update(market_ladder.stage_for("main", ladder, vetoed=True, n_vetoes=n_hard) or {})
-                elif n_hard == 1:
-                    r["quality_blocked"] = True
+    size = market_ladder.stage_for("main", ladder) if ladder is not None else None
+    for r in signals:                                 # what to do, and how much, for every signal
+        _decide(r, size)
+    order = {"BUY": 0, "WAIT": 1, "SKIP": 2}
+    signals.sort(key=lambda r: order[r["action"]])    # stable: grade, then leader score inside
+    from leader_score import LEADER_MIN
+    leaders = [r for r in _rows(feats[above], None, graded)
+               if r.get("grade") in ("A+", "A") and (r.get("leader_score") or 0) >= LEADER_MIN][:25]
+    groups = _group_table(feats, group)
 
     # research-dossier facts for every listed name (no LLM; research_dossier.py)
     from research_dossier import facts
@@ -265,6 +318,11 @@ def run(max_names: int = 40) -> dict:
                                     "above 50-DMA · not yet a signal",
                          "exit": "trail 50% from the peak close (tight stops cut realised "
                                  "5x outcomes roughly in half in the lab)"},
+            "leader": {"min": LEADER_MIN,
+                       "note": "40 points cheap on sales, 40 points strong sector and industry, "
+                               "20 points three-year sales growth; missing data scores half"},
+            "leaders": leaders, "leaders_total": int(above.sum()), "leaders_note": LEADERS_NOTE,
+            "groups": groups,
             "signals": signals, "signals_total": int(sig.sum()),
             "warming": warm, "warming_total": int(warming(feats).sum()),
             "backtest": _backtest_summary(),

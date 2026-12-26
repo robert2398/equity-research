@@ -1,15 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import {
-  ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine,
-} from 'recharts';
-import {
   fetchNextBullWatch, fetchDossier, fetchLedger, requestAiNote, requestAiBrief, fmtPct, fmtNum,
 } from '../api.js';
-import { DecideModal, LadderPill, LedgerButton, SizePill, ladderLine, ledgerEpisode, sizeLabel } from '../components/LedgerDecide.jsx';
-
-const PHASE_CLASS = {
-  'EARLY BULL': 'IMPROVING', WASHOUT: 'WEAK_OR_MIXED', 'BROAD BULL': 'CONFIRMED', NEUTRAL: 'UNKNOWN',
-};
+import { DecideModal, LedgerButton, SizePill, ledgerEpisode, sizeLabel } from '../components/LedgerDecide.jsx';
+import { DataTable, Fold, MarketBar, PageHead, Pill, Score, Section, Stat, Sym } from '../components/ui.jsx';
 
 const RISK_PILL = { high: 'red', medium: 'amber', low: 'green' };
 const FRESH_DAYS = 3;
@@ -28,7 +22,7 @@ function AiButton({ note, busy, onClick }) {
     );
   }
   return <button type="button" className="btn xs ghost" onClick={onClick}
-    title="open AI research (nothing is spent until you choose Quick or Deep)">AI research</button>;
+    title="open AI research (nothing is spent until you choose Quick or Deep)">AI</button>;
 }
 
 /** Pop-up with the stock's signal facts and its AI note. Model calls only from its buttons. */
@@ -54,7 +48,7 @@ function ResearchModal({ row, note, busy, meta, isSignal, onRun, onClose, onOpen
             <div className="title">
               {row.symbol}{' '}
               {isSignal
-                ? <span className="pill green">BUY SIGNAL{row.tier === 'A' ? ' · tier A' : ''}</span>
+                ? <Pill tone={ACTION_TONE[row.action] || 'green'} title={row.action_why}>signal{row.action ? `: ${row.action.toLowerCase()}` : ''}</Pill>
                 : <span className="pill amber">WARMING · watch only</span>}
             </div>
             <div className="subtitle">
@@ -288,8 +282,8 @@ export function DossierModal({ symbol, onClose, onOpenChart }) {
           <div>
             <div className="title">
               {symbol} — research dossier{' '}
-              {d && !d.error && (d.kind === 'BUY SIGNAL'
-                ? <span className="pill green">BUY SIGNAL{d.tier === 'A' ? ' · tier A' : ''}</span>
+              {d && !d.error && (d.kind === 'SIGNAL'
+                ? <Pill tone={ACTION_TONE[d.action] || 'green'} title={d.action_why}>signal{d.action ? `: ${d.action.toLowerCase()}` : ''}</Pill>
                 : <span className="pill amber">WARMING · watch only</span>)}
             </div>
             <div className="subtitle">
@@ -417,62 +411,41 @@ export function DossierModal({ symbol, onClose, onOpenChart }) {
   );
 }
 
-function StockTable({ rows, onOpen, isSignal, aiMeta, notes, busy, onAi, onDossier, ledgerOf, onLedger }) {
-  return (
-    <div className="panel" style={{ overflowX: 'auto', marginTop: 8 }}>
-      <table>
-        <thead><tr>
-          <th>#</th><th title="Next Bull lab grade: A+ / A = take, B = wait for the bull clock, X = vetoed · beside it, the position size for today's market ladder rung">Grade · size</th><th>Symbol</th><th>Close ₹</th><th title="NSE shares outstanding x close">Mcap ₹cr</th><th>RS 6m</th><th>RS 12m</th>
-          <th>Turnover accel</th><th>Turnover ₹cr</th><th>Thrusts 63d</th><th>Off 3y high</th>
-          <th>6M</th>{isSignal && <th title="consecutive sessions the buy signal has held">Signal age</th>}
-          <th title="V2 Quality Score (0-100): smooth low-vol trend + tight non-extended entry + valuation/fundamentals + size. Grade A+/A requires >= 50; 1-veto X requires >= 62">Score</th><th>Research</th>
-        </tr></thead>
-        <tbody>
-          {rows.map((r, i) => (
-            <tr key={r.symbol} onClick={() => onOpen(r.symbol)}>
-              <td className="mut">{i + 1}</td>
-              <td style={{ whiteSpace: 'nowrap' }}><GradePill r={r} /> <SizePill r={r} /></td>
-              <td>
-                {r.symbol}{' '}
-                {r.tier === 'A' && <span className="pill hi" title="RS rank >= 95">A</span>}{' '}
-                {r.small && <span className="pill hi" title="market cap <= ₹1,000cr: small-cap layer">S</span>}{' '}
-                {isSignal && r.days_on <= FRESH_DAYS && <span className="pill green" title="signal fired in the last 3 sessions">NEW</span>}
-                {!!r.warnings?.length && <span className="pill amber" style={{ marginLeft: 4 }} title={r.warnings.join(' · ')}>!</span>}
-              </td>
-              <td>{fmtNum(r.close, 1)}</td>
-              <td>{r.mcap_cr != null ? fmtNum(r.mcap_cr, 0) : '–'}</td>
-              <td>{fmtNum(r.rs126, 0)}</td>
-              <td>{fmtNum(r.rs252, 0)}</td>
-              <td>{fmtNum(r.turnover_accel, 1)}x</td>
-              <td>{fmtNum(r.turnover_cr, 1)}</td>
-              <td>{r.thrust_count_63d}</td>
-              <td className="neg">{fmtPct(r.dd3y, 0)}</td>
-              <td className={r.ret6m >= 0 ? 'pos' : 'neg'}>{fmtPct(r.ret6m, 0)}</td>
-              {isSignal && <td>{r.days_on}</td>}
-              <td title={r.warnings?.length ? r.warnings.join(' · ') : 'V2 Quality Score (0-100)'}>
-                <b className={r.score >= 50 ? 'pos' : 'neg'}>{fmtNum(r.score, 0)}</b>
-              </td>
-              <td onClick={(e) => e.stopPropagation()}>
-                <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
-                  {isSignal && ledgerOf && (
-                    <LedgerButton entry={ledgerOf(r.symbol)} onClick={() => onLedger(ledgerOf(r.symbol))} />
-                  )}
-                  <button type="button" className="btn xs" onClick={() => onDossier(r.symbol)}
-                    title="everything behind the signal + research checklist (no AI, free)">Dossier</button>
-                  {aiMeta && (
-                    <AiButton note={notes[r.symbol]} busy={busy[r.symbol]} onClick={() => onAi(r, isSignal)} />
-                  )}
-                </div>
-              </td>
-            </tr>
-          ))}
-          {!rows.length && (
-            <tr><td colSpan={15} className="mut">no names today (valid result)</td></tr>
-          )}
-        </tbody>
-      </table>
-    </div>
-  );
+const ACTION_TONE = { BUY: 'green', WAIT: 'amber', SKIP: 'grey' };
+
+/** Signals, warming names and the above-200 watchlist share these columns. */
+function columnsFor({ kind, onOpen, aiMeta, notes, busy, onAi, onDossier, ledgerOf, onLedger }) {
+  const isSignal = kind === 'signal';
+  return [
+    isSignal && { key: 'action', label: 'Rule says', title: 'what the rules say today, and the grade: A+ and A pass every check, B waits for the market clock, X has a hard veto', left: true, value: (r) => ({ BUY: 0, WAIT: 1, SKIP: 2 }[r.action] ?? 3),
+      render: (r) => (r.action ? <span title={r.action_why}><Pill tone={ACTION_TONE[r.action]}>{r.action.toLowerCase()}</Pill>
+        {' '}<GradePill r={r} />{r.action === 'BUY' && <> <SizePill r={r} /></>}</span> : <GradePill r={r} />) },
+    { key: 'sym', label: 'Stock', left: true, value: (r) => r.symbol, render: (r) => (
+      <Sym symbol={r.symbol} sub={r.broad_industry} onOpen={onOpen}
+        title={r.mcap_cr != null ? `${r.broad_industry || ''}: market cap ₹${Math.round(r.mcap_cr).toLocaleString('en-IN')} cr, ${fmtPct(r.dd3y, 0)} from the 3-year high` : undefined}>
+        {isSignal && r.days_on <= FRESH_DAYS && <Pill tone="green" title="fired in the last 3 sessions">new</Pill>}
+        {r.small && <Pill title="market cap up to ₹1,000 cr">small</Pill>}
+        {!!r.warnings?.length && <Pill tone="amber" title={r.warnings.join(' · ')}>!</Pill>}</Sym>) },
+    !isSignal && { key: 'grade', label: 'Grade', title: 'A+ and A pass every check; B waits for the market clock; X has a hard veto',
+      value: (r) => -['A+', 'A', 'B', 'X'].indexOf(r.grade), render: (r) => <GradePill r={r} /> },
+    { key: 'leader', label: 'Leader score', title: 'cheap on sales (40) + strong industry (40) + growing sales (20); 50 passes',
+      value: (r) => r.leader_score, render: (r) => <Score value={r.leader_score} title={r.leader_note} /> },
+    { key: 'close', label: 'Close ₹', value: (r) => r.price ?? r.close, render: (r) => fmtNum(r.price ?? r.close, 1) },
+    { key: 'rs', label: '6m rank', title: '6-month return rank in the whole market (needs 90)', value: (r) => r.rs126, render: (r) => fmtNum(r.rs126, 0) },
+    { key: 'accel', label: 'Volume', title: '20-day traded value against the prior 120 days (needs 1.5x)', value: (r) => r.turnover_accel, render: (r) => `${fmtNum(r.turnover_accel, 1)}x` },
+    { key: 'tv', label: '₹cr a day', title: 'median daily traded value, 60 sessions', value: (r) => r.turnover_cr, render: (r) => fmtNum(r.turnover_cr, 1) },
+    { key: 'r6', label: '6 months', value: (r) => r.ret6m, render: (r) => <span className={r.ret6m >= 0 ? 'pos' : 'neg'}>{fmtPct(r.ret6m, 0)}</span> },
+    isSignal && { key: 'age', label: 'On for', title: 'sessions in a row the signal has held', value: (r) => r.days_on, render: (r) => `${r.days_on}d` },
+    { key: 'why', label: isSignal ? 'Why' : 'Leader score made of', left: true, wrap: true,
+      render: (r) => (isSignal && r.action_why ? r.action_why : r.leader_note || '–') },
+    kind !== 'leader' && { key: 'act', label: '', render: (r) => (
+      <div className="cell-actions" onClick={(e) => e.stopPropagation()}>
+        {isSignal && ledgerOf && <LedgerButton entry={ledgerOf(r.symbol)} onClick={() => onLedger(ledgerOf(r.symbol))} />}
+        <button type="button" className="btn xs" onClick={() => onDossier(r.symbol)}
+          title="everything behind the signal and a research checklist (free, no AI)">Dossier</button>
+        {aiMeta && <AiButton note={notes[r.symbol]} busy={busy[r.symbol]} onClick={() => onAi(r, isSignal)} />}
+      </div>) },
+  ].filter(Boolean);
 }
 
 const GRADE_PILL = { 'A+': 'green', A: 'green', B: 'grey', X: 'red' };
@@ -491,56 +464,47 @@ function GradePill({ r }) {
 
 function Grading({ g }) {
   if (!g) return null;
-  const cell = (e) => (e?.n ? `${e.n} trades · median ${fmtPct(e.median, 0)} · ${fmtPct(e.per_year_held, 0)}/yr held · 2x ${Math.round(e.hit2x * 100)}%` : '–');
+  const cell = (e) => (e?.n ? `${e.n} trades, median ${fmtPct(e.median, 0)}, doubled ${Math.round(e.hit2x * 100)}%` : '–');
   return (
-    <div className="panel" style={{ marginTop: 10 }}>
-      <div className="small" style={{ marginBottom: 6 }}><b>Grade</b> (NEXT_BULL_LAB.md — every signal 2016–24 traded with the
-        50% trailing stop; hard vetoes failed in both 2016-19 and 2020-24)</div>
-      <table>
-        <thead><tr><th>Grade</th><th>Meaning</th><th>Lab result</th></tr></thead>
+    <Fold title="What the grades mean, and how each did">
+      <div className="table-wrap"><table>
+        <thead><tr><th>Grade</th><th className="left">Meaning</th><th>Every signal 2016-24, 50% trailing stop</th></tr></thead>
         <tbody>
           {['A+', 'A', 'B', 'X'].map((k) => (
-            <tr key={k}><td><span className={`pill ${GRADE_PILL[k]}`}>{k}</span></td><td>{g.notes[k]}</td>
-              <td className="small" title={Object.entries(g.evidence_halves?.[k] || {}).map(([h, e]) => `${h}: ${cell(e)}`).join('\n')}>
-                {cell(g.evidence?.[k])}</td></tr>
+            <tr key={k} className="static"><td><Pill tone={GRADE_PILL[k]}>{k}</Pill></td><td className="left wrap" style={{ maxWidth: 'none' }}>{g.notes[k]}</td>
+              <td title={Object.entries(g.evidence_halves?.[k] || {}).map(([h, e]) => `${h}: ${cell(e)}`).join('\n')}>{cell(g.evidence?.[k])}</td></tr>
           ))}
-          <tr><td className="mut">all</td><td className="mut">every signal, no grading</td><td className="small">{cell(g.evidence?.all)}</td></tr>
+          <tr className="static"><td className="mut">all</td><td className="left mut">every signal, no grading</td><td>{cell(g.evidence?.all)}</td></tr>
         </tbody>
-      </table>
-      <div className="small" style={{ marginTop: 6 }}>Hard vetoes: {g.hard_vetoes.join(' · ')}. Soft (A+ only):
-        {' '}{g.soft_vetoes.join(' · ')}. Boosters: {g.boosters.join(' · ')}. Fundamentals: screener.in annual
-        reports public by the signal day. A+ beat A in 2020-24 but not in 2016-19 — treat it as "look first".</div>
-    </div>
+      </table></div>
+      <p style={{ marginTop: 10 }}><b>Hard vetoes</b> (grade X): {g.hard_vetoes.join(' · ')}.</p>
+      <p><b>Soft vetoes</b> (block A+ only): {g.soft_vetoes.join(' · ')}. <b>Boosters:</b> {g.boosters.join(' · ')}.</p>
+      <p>Fundamentals are the annual figures already public on the signal day. A+ did better than A in 2020-24 but not in 2016-19.</p>
+    </Fold>
   );
 }
 
 function HowItWorks({ data }) {
+  const L = data.ladder;
   return (
-    <div className="steps">
-      <div className="step">
-        <span className="n">1</span><span className="t">When — bull clock</span>
-        <div className="d">% of all NSE stocks above their 200-DMA. Signals within 6 months of a
-          washout (&lt; 35%) did about 2x better. Now: <b>{data.regime.phase}</b>.</div>
-      </div>
-      <div className="step buy">
-        <span className="n">2</span><span className="t">What — BUY SIGNAL</span>
-        <div className="d">All three at today's close: price ≤ ₹200 · 6-month return in the top 10% of
-          NSE (RS ≥ 90) · 20-day trading value ≥ 1.5x the prior 120 days. Every name in the
-          "Buy signals" table qualifies; <b>NEW</b> = fired in the last {FRESH_DAYS} sessions. Tested:
-          day-1 signals did <i>not</i> beat ones that had held 10–20 sessions, so there is time to
-          research first — open a stock's <b>Dossier</b>.</div>
-      </div>
-      <div className="step">
-        <span className="n">3</span><span className="t">How — size &amp; exit</span>
-        <div className="d">Entry at the next session. Many small positions: most signals fail and a
-          few big winners carry the result. Exit on a close 50% below the peak close — tight stops
-          halved the realised 5x outcomes in testing.</div>
-      </div>
-    </div>
+    <Fold title="How this scan works">
+      <ul>
+        <li><b>The stocks.</b> {data.source}.</li>
+        <li><b>The signal.</b> At today&apos;s close: price up to ₹200, 6-month return in the top 10% of the market, and 20-day traded
+          value at least 1.5x the prior 120 days. Buying on day 1 did not beat buying after 10-20 sessions, so there is time to research.</li>
+        <li><b>The leader score.</b> {data.leader?.note}. In 2016-24, 24 of the 25 grade A+ / A signals that reached 5x scored 50 or more.
+          Under 50, 1 in 73 did.</li>
+        <li><b>When.</b> Signals in a washout or early bull market did best. Grades A+ and A need one of those two.</li>
+        {L && <li><b>How much.</b> The market ladder sets the size: washout {sizeLabel(L.sizes.WASHOUT)}, attempt {sizeLabel(L.sizes.ATTEMPT)},
+          prove it {sizeLabel(L.sizes['PROVE IT'])}, confirmed {sizeLabel(L.sizes.CONFIRMED)} of a position. Holdings are topped up in the ledger as it climbs.</li>}
+        <li><b>Grade X.</b> Never a buy: the stock has a hard veto, such as heavy crowding or promoters selling.</li>
+        <li><b>Expect losers.</b> Most signals fail and a few big winners carry the result, so many small positions work better than a few large ones.</li>
+      </ul>
+    </Fold>
   );
 }
 
-/** Live > Next Bull Watch: bull-run clock + buy signals + warming list, refreshed daily. */
+/** Find stocks > Next Bull: bull-run clock + buy signals + warming list, refreshed daily. */
 export default function NextBullWatch({ onOpen }) {
   const [data, setData] = useState(null);
   const [notes, setNotes] = useState({});
@@ -569,107 +533,67 @@ export default function NextBullWatch({ onOpen }) {
     setBusy((b) => ({ ...b, [symbol]: null }));
   };
 
-  if (!data) return <div className="loading">loading next-bull watch… (produced by run_daily.py)</div>;
-  if (!data.regime) return <div className="loading">old watch format — rerun run_daily.py</div>;
+  if (!data) return <div className="loading">Loading Next Bull… (made by the daily run)</div>;
+  if (!data.regime) return <div className="loading">This file is in an old format. Run the daily scan again.</div>;
 
-  const r = data.regime;
-  const hist = r.history.dates.map((d, i) => ({ date: d, breadth: r.history.breadth200[i] * 100 }));
-  const fresh = data.signals.filter((s) => s.days_on <= FRESH_DAYS).length;
-  const tableProps = { onOpen, aiMeta: data.ai_meta, notes, busy,
+  const props = { onOpen, aiMeta: data.ai_meta, notes, busy,
     onAi: (row, isSignal) => setModal({ row, isSignal }), onDossier: setDossier,
     ledgerOf: ledger ? ledgerOf : null, onLedger: setDecide };
+  const n = (a) => data.signals.filter((r) => r.action === a).length;
+  const open = (r) => onOpen(r.symbol);
+  const groups = data.groups || [];
 
   return (
     <div>
-      <h1>Next-Bull-Run Watch</h1>
-      <div className="sub">
-        bull clock + buy signals from the point-in-time lab · data as of {data.as_of} · {data.source}
+      <PageHead title="Next Bull" sub={`Stocks up to ₹200 that lead the market on rising volume. Prices to ${data.as_of}.`} />
+      <MarketBar phase={data.regime.phase} ladder={data.ladder} />
+      <div className="grid cards" style={{ marginTop: 12 }}>
+        <Stat label="Buy" value={n('BUY')} tone={n('BUY') ? 'pos' : ''} note="passes every rule today" />
+        <Stat label="Wait" value={n('WAIT')} note="one condition missing" />
+        <Stat label="Skip" value={n('SKIP')} note="vetoed or a weak leader score" />
+        <Stat label="Warming up" value={data.warming_total} note="not a signal yet" />
       </div>
 
-      <div className={`banner ${PHASE_CLASS[r.phase] || 'UNKNOWN'}`}>
-        Bull clock: {r.phase} · {(r.breadth200 * 100).toFixed(0)}% of stocks above 200-DMA
-        (6-month low {(r.breadth_min6m * 100).toFixed(0)}%, {r.recovery_pp >= 0 ? '+' : ''}{r.recovery_pp}pp)
-        <div className="small" style={{ fontWeight: 400, marginTop: 4 }}>{r.note}</div>
-      </div>
-      {data.ladder && (
-        <div className="panel" style={{ marginBottom: 14 }}>
-          <b>Market ladder</b> <LadderPill ladder={data.ladder} />{' '}
-          <span className="small">{ladderLine(data.ladder)}</span>
-          <div className="small" style={{ marginTop: 4 }}>{data.ladder.note}. Grade A+ / A signals are sized by it, as a
-            share of a full position: washout {sizeLabel(data.ladder.sizes.WASHOUT)} · attempt {sizeLabel(data.ladder.sizes.ATTEMPT)} ·
-            prove it {sizeLabel(data.ladder.sizes['PROVE IT'])} · confirmed {sizeLabel(data.ladder.sizes.CONFIRMED)}.
-            Earlier signals are topped up in the Signal Ledger when the market climbs a rung. The ladder never changes a grade.
-            {data.ladder.veto_sizes && <> Grade X names with {data.ladder.veto.max_vetoes === 1 ? 'one hard veto' : `up to ${data.ladder.veto.max_vetoes} hard vetoes`} stay
-              a skip below prove it, then are taken smaller: prove it {sizeLabel(data.ladder.veto_sizes['PROVE IT'])} · confirmed{' '}
-              {sizeLabel(data.ladder.veto_sizes.CONFIRMED)}. In those rungs they were 16 of the 34 trades that reached 5x (2020-24).</>}</div>
-        </div>
-      )}
+      <Section title="Signals today" note="The letter is the grade; X means a hard veto. Buys first, then by grade and leader score. Click a row for the chart.">
+        <DataTable columns={columnsFor({ kind: 'signal', ...props })} rows={data.signals} rowKey={(r) => r.symbol} onRow={open}
+          none="No stock passes the signal today. That is a normal result." />
+      </Section>
 
-      <div className="grid" style={{ gridTemplateColumns: 'minmax(0, 2fr) minmax(0, 1fr)', gap: 12 }}>
-        <div className="panel">
-          <h2 style={{ marginTop: 0 }}>Market breadth — % above 200-DMA (1 year)</h2>
-          <ResponsiveContainer width="100%" height={180}>
-            <LineChart data={hist} margin={{ top: 5, right: 10, left: -18, bottom: 0 }}>
-              <CartesianGrid stroke="#232c3c" />
-              <XAxis dataKey="date" tick={{ fill: '#8b96a8', fontSize: 11 }} minTickGap={60} />
-              <YAxis domain={[0, 100]} tick={{ fill: '#8b96a8', fontSize: 11 }} />
-              <Tooltip contentStyle={{ background: '#161b24', border: '1px solid #263041' }}
-                formatter={(v) => `${v.toFixed(0)}%`} />
-              <ReferenceLine y={35} stroke="#f2c069" strokeDasharray="4 4" />
-              <ReferenceLine y={70} stroke="#4ed38a" strokeDasharray="4 4" />
-              <Line type="monotone" dataKey="breadth" stroke="#7db1ff" dot={false} strokeWidth={2} />
-            </LineChart>
-          </ResponsiveContainer>
-        </div>
-        <div className="grid cards" style={{ alignContent: 'start' }}>
-          <div className="card"><div className="label">Buy signals</div>
-            <div className="value pos">{data.signals_total}</div>
-            <div className="note">{fresh} new · tier A {data.signals.filter((s) => s.tier === 'A').length}
-              {' '}· small cap {data.signals.filter((s) => s.small).length}</div></div>
-          <div className="card"><div className="label">Warming</div>
-            <div className="value">{data.warming_total}</div>
-            <div className="note">watch only</div></div>
-          <div className="card"><div className="label">Exit rule</div>
-            <div className="value" style={{ fontSize: 16 }}>trail 50%</div>
-            <div className="note">from peak close</div></div>
-        </div>
-      </div>
+      <Section title="Warming up" note="Rank 75 or more and volume picking up. Watch only.">
+        <DataTable columns={columnsFor({ kind: 'warming', ...props })} rows={data.warming} rowKey={(r) => r.symbol} onRow={open} limit={10} />
+      </Section>
 
-      <h2 style={{ marginTop: 18 }}>How the next-bull scan works</h2>
-      <HowItWorks data={data} />
-      <Grading g={data.grading} />
+      {!!data.leaders?.length && <Section title="Leaders above ₹200" note={data.leaders_note}>
+        <DataTable columns={columnsFor({ kind: 'leader', ...props })} rows={data.leaders} rowKey={(r) => r.symbol} onRow={open} limit={10} />
+      </Section>}
 
-      <h2 style={{ marginTop: 18 }}>Buy signals <span className="pill green">BAGGER SIGNAL</span></h2>
-      <div className="small">{data.criteria.signal} · tier A = {data.criteria.tier_a}
-        {data.criteria.small && <> · S = {data.criteria.small}</>} · + Ledger = record your decision
-        (researching / wait / bought / passed) in the Signal Ledger · click a row
-        for the chart · Dossier = facts + research checklist (free) · AI = web research (paid)</div>
-      <StockTable rows={data.signals} isSignal {...tableProps} />
+      {!!groups.length && <Section title="Industries by strength" note="Average 6-month rank of each industry's stocks. It is 40 of the leader score's 100 points.">
+        <DataTable rows={groups} rowKey={(g) => g.name} limit={12} columns={[
+          { key: 'name', label: 'Industry', left: true, value: (g) => g.name, render: (g) => <span className="sym-cell"><b>{g.name}</b><span className="sym-sub">{g.sector}</span></span> },
+          { key: 'rs', label: 'Strength', value: (g) => g.rs, render: (g) => <Score value={g.rs} /> },
+          { key: 'n', label: 'Stocks', value: (g) => g.n, render: (g) => g.n },
+          { key: 'l', label: 'In the top 10%', value: (g) => g.leaders, render: (g) => g.leaders },
+          { key: 'r3', label: 'Median 3 months', value: (g) => g.ret3m, render: (g) => <span className={g.ret3m >= 0 ? 'pos' : 'neg'}>{fmtPct(g.ret3m, 0)}</span> },
+          { key: 'a', label: 'Above 200-day', value: (g) => g.above200, render: (g) => fmtPct(g.above200, 0) }]} />
+      </Section>}
 
-      <h2 style={{ marginTop: 18 }}>Warming <span className="pill amber">watch only — not a buy</span></h2>
-      <div className="small">{data.criteria.warming}</div>
-      <StockTable rows={data.warming} isSignal={false} {...tableProps} />
-
-      <AiBrief initial={data.ai_brief} enabled={!!data.ai_meta} />
-
-      <BacktestPanel bt={data.backtest} />
-
-      <div className="banner WEAK_OR_MIXED" style={{ fontWeight: 500, marginTop: 12 }}>
-        research list, not advice · most signals fail: the edge comes from a few big winners, so
-        size small and many · {data.criteria.exit}
-        {data.ai_meta && <> · AI notes ({data.ai_meta.model}) run only when you click, are
-          advisory context only, and never change which names are listed</>}
-      </div>
+      <Section title="Background">
+        <HowItWorks data={data} />
+        <Grading g={data.grading} />
+        <Fold title="Test of the original signal, 2015-24"><BacktestPanel bt={data.backtest} /></Fold>
+        <AiBrief initial={data.ai_brief} enabled={!!data.ai_meta} />
+        <p className="small">A research list, not advice. {data.ai_meta && <>AI notes ({data.ai_meta.model}) run only when you click and never change the list.</>}</p>
+      </Section>
 
       {modal && (
         <ResearchModal row={modal.row} isSignal={modal.isSignal} meta={data.ai_meta}
           note={notes[modal.row.symbol]} busy={busy[modal.row.symbol]}
           onRun={runAi} onClose={() => setModal(null)}
-          onOpenChart={(s) => { setModal(null); onOpen(s); }} />
+          onOpenChart={(x) => { setModal(null); onOpen(x); }} />
       )}
       {dossier && (
         <DossierModal symbol={dossier} onClose={() => setDossier(null)}
-          onOpenChart={(s) => { setDossier(null); onOpen(s); }} />
+          onOpenChart={(x) => { setDossier(null); onOpen(x); }} />
       )}
       {decide && ledger && (
         <DecideModal row={decide} asOf={ledger.as_of} onClose={() => setDecide(null)}
@@ -684,8 +608,8 @@ function BacktestPanel({ bt }) {
   const halves = Object.keys(bt.rules || {});
   const names = halves.length ? Object.keys(bt.rules[halves[0]]) : [];
   return (
-    <div className="panel" style={{ overflowX: 'auto', marginTop: 16 }}>
-      <h2 style={{ marginTop: 0 }}>Point-in-time test (full market incl. delisted, split-adjusted)</h2>
+    <div className="table-wrap">
+      <p>The whole market including delisted stocks, using only what was known on each date.</p>
       <table>
         <thead><tr><th>rule</th>{halves.map((h) => (
           <th key={h} colSpan={3}>{h}</th>))}</tr>

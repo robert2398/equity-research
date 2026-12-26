@@ -230,10 +230,28 @@ def test_episodes_split_on_quiet_gap():
 
 def test_priority_order():
     main = [sl._priority({"board": "main", "grade": g}) for g in ("A+", "A", "B", "X", None)]
-    ipo = [sl._priority({"board": "ipo", "ipo_tier": t}) for t in ("A", "B")]
-    assert main == [2, 3, 6, 7, sl.UNGRADED] and ipo == [1, 5]
+    ipo = [sl._priority({"board": "ipo", "ipo_tier": t}) for t in ("A", "H", "R", "B")]
+    assert main == [2, 3, 6, 7, sl.UNGRADED] and ipo == [1, 6, 6, 5]
     assert sl._priority({"board": "sme"}) == sl.SME_PRIORITY == 4
+    assert sl._priority({"board": "sme", "migrant": True}) == sl.SECOND_PRIORITY > sl.QUEUE_MAX_PRIORITY
     assert sl._priority({"grade": "A+"}) == 2                    # board defaults to main
+    # the leader gate: under 50 waits; a name that could not be scored is not blocked
+    assert [sl._priority({"grade": "A", "leader_score": s}) for s in (49.9, 50.0, None)] == [6, 3, 3]
+    assert sl._priority({"grade": "A+", "leader_score": 90.0, "uc_signal": True}) == 6
+
+
+def test_second_list_is_tracked_but_never_queued(ledger):
+    episode, write, _ = ledger
+    write([episode("HOT", board="ipo", ipo_tier="H"), episode("LATER", board="ipo", ipo_tier="R"),
+           episode("MOVED", board="sme", migrant=True), episode("CALM", board="ipo", ipo_tier="A"),
+           episode("WAITS", grade="B")])
+    v = sl.view()
+    by = {r["symbol"]: r for r in v["rows"]}
+    assert [r["symbol"] for r in v["rows"] if r["in_queue"]] == ["CALM"]
+    assert {s for s, r in by.items() if r["second_list"]} == {"HOT", "LATER", "MOVED"}
+    assert by["HOT"]["priority_label"] == "2nd" and by["WAITS"]["priority_label"] == "P6"
+    row = sl.set_entry("HOT:2026-10-30", {"status": "WAIT"})["rows"]     # your own decision still counts
+    assert next(r for r in row if r["symbol"] == "HOT")["in_queue"]
 
 
 def test_grade_episodes_first_signal_or_today(monkeypatch):
@@ -244,7 +262,7 @@ def test_grade_episodes_first_signal_or_today(monkeypatch):
         dates = pd.bdate_range("2026-01-01", periods=10)
 
         def features_at(self, k):
-            return pd.DataFrame({"symbol": ["AAA", "BBB"], "close": [10.0, 10.0],
+            return pd.DataFrame({"symbol": ["AAA", "BBB"], "close": [10.0, 10.0], "rs126": [95.0, 96.0],
                                  "turnover_cr": [3.0, 30.0], "tight10": [0.05, 0.05]},
                                 index=pd.Index(["K1", "K2"]))
 
@@ -259,6 +277,7 @@ def test_grade_episodes_first_signal_or_today(monkeypatch):
     by = {e["id"]: e for e in eps}
     assert (by["AAA:old"]["grade"], by["AAA:old"]["grade_clock"]) == ("B", "NEUTRAL")    # session 2
     assert (by["AAA:new"]["grade"], by["AAA:new"]["grade_date"]) == ("A+", str(P.dates[9].date()))
+    assert by["AAA:new"]["leader_score"] == 50.0 and "unknown" in by["AAA:new"]["leader_note"]   # nothing on file: neutral
     assert by["BBB:new"]["grade"] == "X" and by["BBB:new"]["vetoes"] == ["turnover ≥ ₹15cr (crowded)"]
 
 

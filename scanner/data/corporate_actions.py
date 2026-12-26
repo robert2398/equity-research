@@ -51,7 +51,10 @@ def sync_corporate_actions(start: str = "2014-01-01", end: str | None = None) ->
     with httpx.Client(timeout=30.0, headers=HEADERS, follow_redirects=True) as c:
         for m in months:
             path = cache_dir() / f"{m}.json"
-            if path.exists() and m < last_month:          # current month is always refreshed
+            # a month is final only when its file was written after the month ended; a file
+            # fetched mid-month would otherwise hide every later split of that month
+            if (path.exists() and m < last_month
+                    and pd.Timestamp(path.stat().st_mtime, unit="s") > m.end_time):
                 cached += 1
                 continue
             params = {"index": "equities",
