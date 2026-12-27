@@ -8,9 +8,9 @@ for 60 sessions after its last signal.
 Must buys (must_buy.py) come first: Next Bull leaders once the market has recovered. The
 label is fixed on the signal day and the episode stays queued for 20 sessions instead of 5.
 
-Queue: new P1-P5 episodes and BR actionable breakouts aged 0-4 trading sessions, plus all
-WAIT / RESEARCHING decisions until resolved, regardless of age or scanner eligibility. Most recently
-commented first, then priority: P1 IPO A, P2 grade A+, P3 grade A, P4 SME BUY, P5 IPO B. The "2nd" list (hot SME listing, later SME base, SME that just moved to the main board) is
+Queue: new P1-P5 episodes and BR actionable breakouts aged 0-4 trading sessions (SME breakouts 0-10), plus all
+WAIT / RESEARCHING decisions until resolved, regardless of age or scanner eligibility. Always
+in priority order, comments never move a signal: P1 IPO A, P2 grade A+, P3 grade A, P4 SME BUY, P5 IPO B. The "2nd" list (hot SME listing, later SME base, SME that just moved to the main board) is
 tracked but never queued: those setups do produce 5x winners, but a book of 20 stocks did worse when
 they took slots from P1-P5. Other views retain older episodes, P6 grade B / leader score under 50 and
 P7 grade X. Comments keep a timestamped history.
@@ -88,6 +88,7 @@ OPEN = ("NEW", *PENDING)
 QUEUE_MAX_PRIORITY = 5
 MUST_PRIORITY = 0       # must_buy.py: above every scan, second-list setups included
 QUEUE_SIGNAL_AGE = 5   # first signal today is age 0; ages 0-4 qualify
+SME_QUEUE_AGE = 10     # SME breakouts: ages 0-10, as long as the SME page lists them (sme_watch.FRESH)
 # Cross-scan priority (docs/SCAN_AUDIT_2026-12-26.md). Next Bull names pass on the leader score
 # (leader_score.py), which replaced the V2 quality gate: the stocks the quality gate had blocked and
 # the leader score lets in held 5 later 5x winners in 38 trades, those it newly blocks 1 in 49.
@@ -850,10 +851,11 @@ def view() -> dict:
             pri = MUST_PRIORITY if top else _priority(ep)
             age = len(source_sessions) - bisect_right(source_sessions, ep["first_date"])
             fresh = 0 <= age < QUEUE_SIGNAL_AGE and ep["first_date"] <= source_sessions[-1]
+            young = 0 <= age <= SME_QUEUE_AGE if board == "sme" else fresh
             # A deliberate follow-up stays queued until the user resolves it, even after
             # the signal ages, drops off its scanner, or no longer passes the grade filter.
             in_queue = status in PENDING or (
-                shown == "NEW" and pri <= QUEUE_MAX_PRIORITY and fresh and ep.get("queue_current", True))
+                shown == "NEW" and pri <= QUEUE_MAX_PRIORITY and young and ep.get("queue_current", True))
             # a must buy waits longer: bought up to 20 sessions late they did as well (must_buy_lab.py)
             must_open = bool(top and 0 <= age <= OPEN_SESSIONS and not ep.get("failed")
                              and shown in OPEN)
@@ -890,11 +892,12 @@ def view() -> dict:
     for r in rows:
         r["rank_score"] = next((r[k] for k in ("leader_score", "quality_score", "ipo_rank")
                                 if r.get(k) is not None), None)
-    rows.sort(key=lambda r: (r["priority"], not r["second_list"], not r["on_list_today"], -(r["rank_score"] or 0), r["first_date"]))
-    # Stable sort: newest comment first; uncommented rows retain their priority order.
-    rows.sort(key=lambda r: r["note_updated_at"] or "", reverse=True)
-    holdings = [r for r in rows if r["status"] == "BOUGHT"]
+    # (IPO B and bear reversal share a number: the IPO goes first)
+    rows.sort(key=lambda r: (r["priority"], r["board"] == "bear", not r["second_list"], not r["on_list_today"], -(r["rank_score"] or 0), r["first_date"]))
+    # The queue is always in priority order: a comment never moves a signal. Everything outside it: newest comment first.
     queue = [r for r in rows if r["in_queue"]]
+    rows = queue + sorted((r for r in rows if not r["in_queue"]), key=lambda r: r["note_updated_at"] or "", reverse=True)
+    holdings = [r for r in rows if r["status"] == "BOUGHT"]
     for n, r in enumerate(queue, 1):
         r["queue_rank"] = n
     slots = int(u.get("slots", DEFAULT_SLOTS))
@@ -902,7 +905,7 @@ def view() -> dict:
     used_size = round(sum(r["size_held"] or 1.0 for r in holdings), 2)
     rules = dict(m.get("rules") or {"quiet": QUIET, "live": LIVE, "trail": TRAIL})
     rules.update(must=MUST_RULE, sme=SME_RULE, migrant=MIGRANT_RULE, ipo=IPO_RULE, bear=BEAR_RULE,
-                 track_size=TRACK_SIZE, queue_max_priority=QUEUE_MAX_PRIORITY, queue_signal_age=QUEUE_SIGNAL_AGE,
+                 track_size=TRACK_SIZE, queue_max_priority=QUEUE_MAX_PRIORITY, queue_signal_age=QUEUE_SIGNAL_AGE, sme_queue_age=SME_QUEUE_AGE,
                  priority={str(k): {"group": g, "evidence": h} for k, (g, h) in PRIORITY.items()})
     as_of = {x["board"]: x["as_of"] for x in markets}
     return {"as_of": m["as_of"], "sme_as_of": as_of.get("sme"), "ipo_as_of": as_of.get("ipo"),

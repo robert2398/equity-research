@@ -22,7 +22,7 @@ const VIEWS = [
 ];
 const SOURCES = [['any', 'Every scan'], ['main', 'Next Bull'], ['ipo', 'IPO'], ['sme', 'SME'], ['bear', 'Bear reversal']];
 const NOTE = {
-  queue: 'Signals you commented on come first, newest comment on top. The rest are in buying order.',
+  queue: 'In buying order: must buy, SME IPO, Next Bull A+ then A, SME breakout, main-board IPO, bear reversal. Within each, stocks still on their scan first, then best score.',
   must: 'Every must buy of the last year, newest first. A new one stays in the queue for 20 sessions.',
   topup: 'The market has climbed a rung since these fired. Holdings to top up come first.',
   second: 'Weaker setups (hot SME listings, later SME bases, stocks that just left the SME board). For slots the main setups cannot fill.',
@@ -51,7 +51,7 @@ function Rules({ rules, ladder }) {
       </table></div>
       <ul style={{ marginTop: 12 }}>
         {rules.must && <li>Must buys stay in the queue for {rules.must.open_sessions} sessions: bought that late, they did as well in the tests.</li>}
-        <li>P1 to P{rules.queue_max_priority} enter the queue while under {rules.queue_signal_age} sessions old. Wait and researching stay until you decide.</li>
+        <li>P1 to P{rules.queue_max_priority} enter the queue while under {rules.queue_signal_age} sessions old; SME breakouts stay for {rules.sme_queue_age ?? 10} sessions, as on the SME page. Wait and researching stay until you decide.</li>
         {z && <li>Next Bull and SME buys follow the market ladder: washout {sizeLabel(z.WASHOUT)}, attempt {sizeLabel(z.ATTEMPT)}, prove it {sizeLabel(z['PROVE IT'])},
           confirmed {sizeLabel(z.CONFIRMED)} of a position. Top-ups stay open for {ladder.carry_sessions} sessions. IPO buys are full size.</li>}
         <li>Bear-reversal breakouts (BR) come from their own page and rules.</li>
@@ -94,7 +94,7 @@ export default function SignalLedger({ onOpen }) {
     if (res.error) setSlotErr(res.error); else { setSlotErr(null); setData(res); }
   };
 
-  const columns = [
+  const all = [
     { key: 'n', label: '#', render: (r, i) => <span className="mut">{r.queue_rank && view === 'queue' && source === 'any' ? r.queue_rank : i + 1}</span> },
     { key: 'sym', label: 'Stock', left: true, value: (r) => r.symbol, render: (r) => <Sym symbol={r.symbol} sub={r.industry || r.sector || r.source_label} onOpen={onOpen}><Tags r={r} /></Sym> },
     { key: 'pri', label: 'Order', title: 'buying order: must buys, then P1 to P6; 2nd = second list; ₹200+ = Next Bull above ₹200, never queued; BR = bear reversal; Skip = failed a safety check, do not buy', value: (r) => -r.priority,
@@ -112,11 +112,13 @@ export default function SignalLedger({ onOpen }) {
       render: (r) => (r.status === 'BOUGHT' ? <>{fmtNum(r.position?.stop_price, 1)}{r.position?.stop_hit && <> <Pill tone="red">stop hit</Pill></>}</> : '–') },
     { key: 'act', label: '', render: (r) => (
       <div className="cell-actions" onClick={(e) => e.stopPropagation()}>
-        {r.on_list_today && r.board === 'main' && <button type="button" className="btn xs" onClick={() => setDossier(r.symbol)}
+        {!showPos && r.on_list_today && r.board === 'main' && <button type="button" className="btn xs" onClick={() => setDossier(r.symbol)}
           title="signal facts and a research checklist (no AI)">Dossier</button>}
         <button type="button" className="btn xs primary" onClick={() => setEdit(r)}>Decide</button>
       </div>) },
   ].filter(Boolean);
+  // what you own: the money first, next to the name, where the fixed button column cannot cover it
+  const columns = showPos ? ['n', 'sym', 'pr', 'stop', 'buy', 'size', 'first', 'ret', 'on', 'pri', 'score', 'act'].map((k) => all.find((x) => x.key === k)) : all;
 
   return (
     <div>

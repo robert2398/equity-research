@@ -214,7 +214,7 @@ export function DecideModal({ row, asOf, onClose, onSaved }) {
             <ul>{skipReasons(row).map((x) => <li key={x}>{x}</li>)}</ul>
             <span>It rose enough to get on the list, then failed these checks. It stays listed so you can see it, but it does not enter the buying queue.</span></div>}
 
-          <div className="note-sec">
+          <div className="note-sec one-line">
             <h3>Decision</h3>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
               {['NEW', 'RESEARCHING', 'WAIT', 'BOUGHT', 'PASSED', 'EXITED'].map((s) => (
@@ -225,8 +225,8 @@ export function DecideModal({ row, asOf, onClose, onSaved }) {
           </div>
 
           {(status === 'BOUGHT' || status === 'EXITED') && (
-            <div className="note-sec">
-              <h3>Your buy (price as quoted that day)</h3>
+            <div className="note-sec one-line">
+              <h3 title="price as quoted that day">Your buy</h3>
               <div className="form-row">
                 <label>date <input type="date" value={buyDate || ''} onChange={(e) => setBuyDate(e.target.value)} /></label>
                 <label>price ₹ <input type="number" step="0.05" value={buyPrice} onChange={(e) => setBuyPrice(e.target.value)} /></label>
@@ -234,8 +234,8 @@ export function DecideModal({ row, asOf, onClose, onSaved }) {
             </div>
           )}
           {status === 'BOUGHT' && (
-            <div className="note-sec">
-              <h3>Position size (share of a full position)</h3>
+            <div className="note-sec one-line">
+              <h3 title="share of a full position">Size</h3>
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
                 {sizes.map((z) => (
                   <button key={z} type="button" className={`btn xs ${Math.abs(size - z) < 1e-9 ? 'primary' : ''}`}
@@ -259,7 +259,7 @@ export function DecideModal({ row, asOf, onClose, onSaved }) {
             </div>
           )}
           {status === 'EXITED' && (
-            <div className="note-sec">
+            <div className="note-sec one-line">
               <h3>Your exit</h3>
               <div className="form-row">
                 <label>date <input type="date" value={exitDate || ''} onChange={(e) => setExitDate(e.target.value)} /></label>
@@ -291,7 +291,7 @@ export function DecideModal({ row, asOf, onClose, onSaved }) {
                 onClick={() => { setFullscreen(!fullscreen); noteRef.current?.focus(); }}>
                 {fullscreen ? 'Exit full screen' : 'Full screen'}</button>
             </div>
-            <textarea id="ledger-comment" ref={noteRef} className="note-input" rows={12} maxLength={20000}
+            <textarea id="ledger-comment" ref={noteRef} className="note-input" rows={2} maxLength={20000}
               value={note} onChange={(e) => setNote(e.target.value)}
               placeholder="e.g. passed: OCF negative 3 years · pledge 40% · or: bought, Q2 sales +35%, debt falling" />
             <div className="small">Timestamp added when saved · {note.length.toLocaleString()} / 20,000 characters</div>

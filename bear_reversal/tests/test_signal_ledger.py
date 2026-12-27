@@ -65,6 +65,25 @@ def test_queue_only_fresh_p1_to_p5_and_keeps_other_records(ledger):
     assert by["OLD"]["first_signal_age_sessions"] == 5 and not by["OLD"]["new_this_week"]
 
 
+def test_sme_breakouts_queue_as_long_as_the_sme_page_lists_them(tmp_path, monkeypatch):
+    import sme_watch
+    assert sl.SME_QUEUE_AGE == sme_watch.FRESH
+    for name in ("MARKET", "SME_MARKET", "IPO_MARKET", "BEAR_MARKET", "USER", "LADDER"):
+        monkeypatch.setattr(sl, name, tmp_path / f"{name}.json")
+    days = [str(d.date()) for d in pd.bdate_range("2026-01-01", periods=30)]
+
+    def ep(board, age):
+        return {"id": f"{board}{age}:{days[-1 - age]}", "symbol": f"{board}{age}", "key": f"{board}{age}", "board": board, "grade": "A+",
+                "first_date": days[-1 - age], "last_on": days[-1], "live": True, "on_list_today": True, "queue_current": age != 9,
+                "tier_a_now": False, "first_tier_a": False, "small_now": False, "first_small": False,
+                "sessions_since_last": 0, "start": 0, "close": [10.0], "raw": [10.0]}
+    for path, board in ((sl.MARKET, "main"), (sl.SME_MARKET, "sme")):
+        path.write_text(json.dumps({"as_of": days[-1], "dates": days, "episodes": [ep(board, a) for a in (4, 5, 9, 10, 11)]}))
+    v = sl.view()
+    # sme9 was followed by a newer breakout, or failed: its scan took it off
+    assert {r["symbol"] for r in v["rows"] if r["in_queue"]} == {"main4", "sme4", "sme5", "sme10"}
+
+
 @pytest.mark.parametrize("status", ["WAIT", "RESEARCHING"])
 @pytest.mark.parametrize("board,market,prefix", [
     ("main", "MARKET", ""), ("sme", "SME_MARKET", "SME."),
@@ -172,7 +191,7 @@ def test_bear_holdings_preserve_quotes_when_candles_are_split_adjusted(ledger):
     assert not row["position"]["stop_hit"]
 
 
-def test_comments_timestamp_history_and_latest_comment_row_order(ledger, monkeypatch):
+def test_comments_keep_a_timestamped_history_and_never_reorder_the_queue(ledger, monkeypatch):
     episode, write, _ = ledger
     write([episode("P1"), episode("P2", grade="A")])
     legacy = "Original note\nwith a second line"
@@ -191,23 +210,34 @@ def test_comments_timestamp_history_and_latest_comment_row_order(ledger, monkeyp
 
     monkeypatch.setattr(sl, "datetime", Clock)
     v = sl.set_entry("P2:2026-10-30", {"comment": "First update"})
-    assert v["rows"][0]["symbol"] == "P2"  # recency precedes priority
-    stamp = v["rows"][0]["note_updated_at"]
+    assert [r["symbol"] for r in v["rows"]] == ["P1", "P2"]  # priority, not the newest comment
+    stamp = v["rows"][1]["note_updated_at"]
     assert datetime.fromisoformat(stamp) == Clock.current
     Clock.current = datetime(2026, 11, 9, 18, 0, 1, tzinfo=timezone.utc)
     v = sl.set_entry("P2:2026-10-30", {"comment": "Second update\nMore detail"})
-    row = v["rows"][0]
+    row = v["rows"][1]
     assert [c["text"] for c in row["comments"]] == ["Second update\nMore detail", "First update", legacy]
     assert row["comments"][-1]["created_at"] is None
-    assert row["note"] == "Second update\nMore detail" and row["queue_rank"] == 1
+    assert row["note"] == "Second update\nMore detail" and row["queue_rank"] == 2
     # Status-only saves and whitespace comments must not invent a new comment time.
     v = sl.set_entry(row["id"], {"status": "WAIT", "comment": "  \n "})
-    assert v["rows"][0]["comments"] == row["comments"]
-    assert v["rows"][0]["note_updated_at"] == row["note_updated_at"]
+    assert v["rows"][1]["comments"] == row["comments"]
+    assert v["rows"][1]["note_updated_at"] == row["note_updated_at"]
     Clock.current = datetime(2026, 11, 9, 18, 0, 2, tzinfo=timezone.utc)
     v = sl.set_entry("P1:2026-10-30", {"comment": "Newest comment"})
     assert [r["symbol"] for r in v["rows"]] == ["P1", "P2"]
     assert sl._load_user()["entries"]["P2:2026-10-30"]["comments"] == row["comments"]
+
+
+def test_queue_follows_the_buying_order_across_scans(ledger):
+    episode, write, _ = ledger
+    write([episode("NB_A", grade="A"), episode("NB_APLUS"), episode("NB_X", grade="X")])
+    for path, eps in ((sl.SME_MARKET, [episode("SME", board="sme")]), (sl.BEAR_MARKET, [episode("BEAR", board="bear")]),
+                      (sl.IPO_MARKET, [episode("IPO_MAIN", board="ipo", ipo_tier="B"), episode("IPO_SME", board="ipo", ipo_tier="A")])):
+        path.write_text(json.dumps({**json.loads(sl.MARKET.read_text()), "episodes": eps}))
+    sl.set_entry("NB_X:2026-10-30", {"status": "WAIT", "comment": "watching"})
+    v = sl.set_entry("BEAR:2026-10-30", {"status": "WAIT", "comment": "newest comment"})
+    assert [r["symbol"] for r in v["rows"] if r["in_queue"]] == ["IPO_SME", "NB_APLUS", "NB_A", "SME", "IPO_MAIN", "BEAR", "NB_X"]
 
 
 def test_legacy_note_edits_get_timestamped_but_unchanged_notes_do_not(ledger):

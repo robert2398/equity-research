@@ -166,7 +166,7 @@ export default function Today({ bundle, onOpen, goTab }) {
 
       <div className="grid cards" style={{ marginTop: 12 }}>
         <Stat label="Must buys" value={must.length} tone={must.length ? 'pos' : ''} note="open now" onClick={() => goTab('must')} />
-        <Stat label="New signals" value={fresh.length} note="under 5 sessions old" onClick={jump('new-signals')} />
+        <Stat label="New signals" value={fresh.length} note="under 5 sessions old, SME up to 10" onClick={jump('new-signals')} />
         <Stat label="Waiting on you" value={waiting.length} note="marked wait or researching" onClick={jump('waiting')} />
         <Stat label="Free slots" value={`${fmtNum(free, 2).replace(/\.?0+$/, '') || 0} of ${ledger.slots}`} note={`${held.length} stocks held`} onClick={jump('holdings')} />
         <Stat label="Stops hit" value={stops.length} tone={stops.length ? 'neg' : ''} note="50% below the highest close" />
