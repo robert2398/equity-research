@@ -13,8 +13,9 @@ const LENDER = 'not used for banks and lenders';
 // check key -> [name, what passes, today's figure in words]
 const CHECKS = {
   sales: ['Cheap against sales', 'the company costs no more than one year of sales', (f) => (f.lender ? LENDER : f.ps == null ? 'not known' : `${n1(f.ps)} years of sales`)],
-  profit: ['Cheap against profit or net worth', 'it costs 15 years of profit or less, or 1.5 times net worth or less', (f) => [
-    f.np != null && f.np <= 0 ? 'making a loss' : f.pe != null && `${n1(f.pe)} years of profit`, f.pb != null && `${n1(f.pb)} times net worth`].filter(Boolean).join(', ') || 'not known'],
+  profit: ['Cheap against profit, net worth or cash', 'it costs 15 years of profit or less, or 1.5 times net worth or less, or a year of cash from the business is 8% or more of its price', (f) => [
+    f.np != null && f.np <= 0 ? 'making a loss' : f.pe != null && `${n1(f.pe)} years of profit`, f.pb != null && `${n1(f.pb)} times net worth`,
+    !f.lender && f.cfo > 0 && f.mcap_cr > 0 && `cash ${pct(f.cfo / f.mcap_cr)} of its price`].filter(Boolean).join(', ') || 'not known'],
   small: ['Small company', 'the market values it under ₹1,000 cr', (f) => (f.mcap_cr == null ? 'not known' : cr(f.mcap_cr))],
   early: ['Not crowded yet', 'big funds hold under 2%, or promoters raised their stake', (f) => [
     f.funds != null && `funds ${n1(f.funds)}%`, f.prom_chg != null && (Math.abs(f.prom_chg) <= 0.1 ? 'promoters steady' : `promoters ${f.prom_chg > 0 ? 'up' : 'down'} ${n1(Math.abs(f.prom_chg))} points in a year`)].filter(Boolean).join(', ') || 'not known'],
@@ -129,11 +130,12 @@ export default function Fundamentals({ symbol, asOf }) {
             { key: 'r', label: f.lender ? 'Return on equity' : 'Return on capital', render: (r) => (r.roce == null ? '–' : `${n1(r.roce)}%`) },
             { key: 'b', label: 'Debt ₹ cr', render: (r) => n1(r.borr) }, { key: 'c', label: 'Cash from business ₹ cr', render: (r) => <span className={r.cfo < 0 ? 'neg' : ''}>{n1(r.cfo)}</span> }]} /></Fold>
         <Fold title="Why these eight checks"><ul>
-          <li><b>They were tested, not picked by taste.</b> 27 financial traits were checked on {R ? R.span.breakouts.n.toLocaleString('en-IN') : 'past'} breakouts to a one-year high since 2015, each against other stocks of the same year.</li>
+          <li><b>They were tested, not picked by taste.</b> 29 financial traits were checked on {R ? R.span.breakouts.n.toLocaleString('en-IN') : 'past'} breakouts to a one-year high since 2015, each against other stocks of the same year.</li>
           <li><b>A low price for the sales helped most.</b> Big winners are usually ordinary businesses the market later pays much more for.</li>
+          <li><b>Cash can show value that profit hides.</b> Of the stocks that looked dear on profit and net worth, the ones whose business brought in 8% or more of their price in cash each year tripled more often: 18% against 11%.</li>
           <li><b>Small and unnoticed cuts both ways.</b> Those stocks tripled more often, and also fell 30% more often. Read them together with the safety list.</li>
           <li><b>Not counted, because they did not raise the odds:</b> fast sales or profit growth, a high margin, a very high return on capital.</li>
-          <li><b>Not proven on your own scan signals.</b> There, stocks with 2 or more room checks tripled only about 4 points more often, which could be luck. For breakouts in general it was 10 points. Use the lists to choose between signals, not to overrule a scan.</li>
+          <li><b>Weaker on your own scan signals.</b> There, stocks with 2 or more room checks tripled about 6 points more often than others of the same year, against 9 points for breakouts in general, and stocks with none did nearly as well as stocks with 3. Use the lists to choose between signals, not to overrule a scan.</li>
           <li><b>Information only.</b> The scans keep their own buy rules, and this is not advice.</li></ul></Fold>
         <p className="small">Source: <a href={d.url} target="_blank" rel="noreferrer">Screener.in</a>{d.basis === 'S' ? ', standalone results' : ', consolidated results'}, read on {niceDate(d.fetched)}. The daily run reads it again when a newer quarter should be out.</p>
       </Section>

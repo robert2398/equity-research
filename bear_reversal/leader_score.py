@@ -39,17 +39,20 @@ for p in (str(HERE), str(HERE.parent)):
 LABELS = HERE / "state" / "industry.json"
 LEADER_MIN = 50.0            # Next Bull A+ / A buys
 MIN_PEERS = 4                # fewer other stocks in the group than this: group strength unknown
-_TAG = re.compile(r'title="(?:Broad Sector|Sector|Broad Industry|Industry)">\s*([^<]+?)\s*<')
+_TAG = re.compile(r'title="(Broad Sector|Sector|Broad Industry|Industry)">\s*([^<]+?)\s*<')
 _cache: tuple[float, pd.DataFrame] | None = None
 
 
 # --------------------------------------------------------------------------- industry labels
-def parse_labels(page: str) -> dict | None:
-    """Sector / broad industry / industry from a saved company page (None when it has none)."""
-    found = [html.unescape(x) for x in _TAG.findall(page)][:4]
-    if len(found) < 4:
+def parse_labels(page: str, sector_of: dict | None = None) -> dict | None:
+    """Sector / broad industry / industry from a saved company page (None when it has none). Since December 2026
+    the pages name the two industry levels only. The sector then comes from sector_of, {broad industry: sector}
+    of the companies read before: every broad industry belongs to one sector."""
+    found = {k: html.unescape(v) for k, v in reversed(_TAG.findall(page))}
+    if not {"Broad Industry", "Industry"} <= found.keys():
         return None
-    return {"sector": found[1], "broad_industry": found[2], "industry": found[3]}
+    broad = found["Broad Industry"]
+    return {"sector": found.get("Sector") or (sector_of or {}).get(broad), "broad_industry": broad, "industry": found["Industry"]}
 
 
 def refresh_labels(limit: int | None = None) -> int:
@@ -57,13 +60,14 @@ def refresh_labels(limit: int | None = None) -> int:
     companies were (re)read."""
     from screener_fund import CACHE as PAGES
     doc = json.loads(LABELS.read_text(encoding="utf-8")) if LABELS.exists() else {}
+    sector_of = {v["broad_industry"]: v["sector"] for v in doc.values() if v["sector"]}
     n = 0
     for p in sorted(PAGES.glob("*.html")):
         sym, basis = p.stem.rsplit("_", 1)
         old, mtime = doc.get(sym), int(p.stat().st_mtime)
         if old and (old["read"] >= mtime or (basis == "s" and old["basis"] == "c")):
             continue                                  # consolidated page wins over standalone
-        lab = parse_labels(p.read_text(encoding="utf-8", errors="ignore"))
+        lab = parse_labels(p.read_text(encoding="utf-8", errors="ignore"), sector_of)
         if lab is None:
             continue
         doc[sym] = {**lab, "basis": basis, "read": mtime}

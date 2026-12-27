@@ -1,17 +1,16 @@
-"""Must buy: the one label that sits above every scan (Next Bull, SME, IPO).
+"""Must buy: the one label that sits above every scan.
 
-A signal is a must buy when it is one of these on the day it fires:
+A signal is a must buy when it is a strong leader on the day it fires: a Next Bull stock, grade A+ or A,
+with a leader score of 70 or more, once the market ladder has reached prove it or confirmed.
 
-  small SME    an SME BUY, or an SME IPO breakout (rule A, H or R), in a company worth
-               Rs 150 crore or less that trades Rs 5 lakh a day or more, while the market ladder
-               allows new positions (washout, attempt, prove it, confirmed)
-  strong leader  a Next Bull stock, grade A+ or A, with a leader score of 70 or more, once the
-               market ladder has reached prove it or confirmed
+Until 27 Dec 2026 small SMEs were must buys too: an SME BUY, or an SME IPO breakout (rule A, H or R), in a
+company worth Rs 150 crore or less that trades Rs 5 lakh a day or more, while the ladder allows new
+positions. That half led on 2020-24, the years it was chosen on, and not on companies it had never seen
+(unseen_lab.py, docs/UNSEEN_TEST_2026-12-27.md), so it lost the label. must_small still marks these signals:
+they have their own group on the Must Buy page and in the live scorecard, and queue like their scan.
 
 The label is fixed on the signal day, because that is what was tested (must_buy_lab.py,
-reports/MUST_BUY_LAB.md). It adds nothing to a scan and removes nothing from one: it only says
-which of the listed signals had the best odds of a 5x. Those odds are about one in six, not a
-certainty, and about one in four lost more than 30%.
+reports/MUST_BUY_LAB.md). It adds nothing to a scan and removes nothing from one.
 
 Company size is point in time: NSE's monthly share count known on the day (the first later count
 before 2024), adjusted for splits, times the close.
@@ -28,16 +27,17 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
-SIZE_MAX_CR = 150.0          # company size on the signal day; every cut from 100 to 250 worked
+SIZE_MAX_CR = 150.0          # small SME group: company size on the signal day
 TRADED_MIN_CR = 0.05         # Rs 5 lakh: median traded value of the last 60 sessions
 LEADER_MIN = 70.0
 LEADER_RUNGS = ("PROVE IT", "CONFIRMED")
+EARLY_RUNGS = ("WASHOUT", "ATTEMPT")       # everything else met: an early leader, whose place in the queue does not change
 ABOVE_QUIET = 60             # a signal above Rs 200 is new only if the stock had none under it for 60 sessions
 SME_RUNGS = ("WASHOUT", "ATTEMPT", "PROVE IT", "CONFIRMED")   # where the ladder allows new positions
 IPO_LANES = ("A", "H", "R")  # SME-board IPO rules; B is main board
 OPEN_SESSIONS = 20           # bought up to 20 sessions late, must buys did as well as on day one
 RULE = {
-    "sme": f"SME BUY or SME IPO breakout (rule A, H or R), company worth ₹{SIZE_MAX_CR:.0f} crore or less, "
+    "small": f"SME BUY or SME IPO breakout (rule A, H or R), company worth ₹{SIZE_MAX_CR:.0f} crore or less, "
            f"₹{TRADED_MIN_CR * 100:.0f} lakh or more traded a day, market ladder not in mature bull or neutral",
     "main": f"Next Bull grade A+ or A with a leader score of {LEADER_MIN:.0f} or more, "
             "once the market ladder is at prove it or confirmed",
@@ -90,36 +90,40 @@ def fresh_above(cheap: np.ndarray, t: int, j: int) -> bool:
 def label(ep: dict, rung: str | None) -> dict:
     """must_buy, must_why and must_miss for one ledger episode, from the facts of its signal day:
     first_grade / first_leader (Next Bull), size_cr / traded_cr (SME, IPO), and the ladder rung
-    on that day. must_miss is None for setups that can never qualify (main-board IPOs, stocks that
+    on that day. must_miss is None for setups that belong to no group (main-board IPOs, stocks that
     left the SME board, bear reversals and repeats).
+
+    A small SME is never a must buy: must_small puts it in its own group, and must_miss says what keeps it out.
 
     A Next Bull signal above Rs 200 (above_200) is judged by the same rule but is never a must buy:
     must_above puts it in its own group on the Must Buy page, outside the queue. Those reached 5x less
-    often than the cheaper ones and took their slots in a 20-stock book (must_buy_lab.py)."""
+    often than the cheaper ones and took their slots in a 20-stock book (must_buy_lab.py).
+
+    must_early marks a Next Bull signal that missed only the market level, while the market was sold out or
+    bouncing. It is information too: those did worse in 2016-24, and about as well in 2001-13 (winner_lab.py)."""
     board = ep.get("board", "main")
     if board == "main":
         miss = check_leader(ep.get("first_grade"), ep.get("first_leader"), rung)
         why = (f"leader score {ep['first_leader']:.0f}, grade {ep['first_grade']}, market at {rung.lower()}"
                if not miss else None)
+        early = {"must_early": rung in EARLY_RUNGS and len(miss) == 1}
         if ep.get("above_200"):
-            return {"must_buy": False, "must_above": not miss, "must_why": why, "must_miss": miss}
+            return {"must_buy": False, "must_above": not miss, **early, "must_why": why, "must_miss": miss}
+        return {"must_buy": not miss, **early, "must_why": why, "must_miss": miss}
     elif (board == "sme" and not ep.get("migrant") and not ep.get("repeat_signal")) or (
             board == "ipo" and ep.get("ipo_board") == "SME" and ep.get("ipo_tier") in IPO_LANES):
         miss = check_small(ep.get("size_cr"), ep.get("traded_cr"), rung)
         if ep.get("low_promoter"):
             miss.append(f"promoters hold {ep['prom']:.0f}%, under 50%")
         why = f"small company, ₹{ep['size_cr']:.0f} crore, {_money(ep['traded_cr'])} traded a day" if not miss else None
-    else:
-        return {"must_buy": False, "must_why": None, "must_miss": None}
-    return {"must_buy": not miss, "must_why": why, "must_miss": miss}
+        return {"must_buy": False, "must_small": not miss, "must_why": why, "must_miss": miss}
+    return {"must_buy": False, "must_why": None, "must_miss": None}
 
 
-def add_size(row: dict, facts: dict | None, symbol: str, day, rung: str | None, eligible: bool) -> None:
-    """size_cr on a scan row, in place, and must_ready: a stock that has not broken out yet, but
-    whose breakout would be a must buy at today's size, traded value and market rung."""
-    size, traded = fact(facts, "size_cr", day, symbol), fact(facts, "traded_cr", day, symbol)
+def add_size(row: dict, facts: dict | None, symbol: str, day) -> None:
+    """size_cr on a scan row, in place."""
+    size = fact(facts, "size_cr", day, symbol)
     row["size_cr"] = None if size is None else round(size, 1)
-    row["must_ready"] = bool(eligible and not check_small(size, traded, rung))
 
 
 def share_counts(w: dict) -> pd.DataFrame:

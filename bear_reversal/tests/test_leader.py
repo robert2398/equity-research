@@ -56,6 +56,14 @@ def test_labels_are_read_from_saved_pages_and_only_once(tmp_path, monkeypatch):
     (tmp_path / "BBB_c.html").write_text("<html>no labels</html>", encoding="utf-8")
     assert ls.refresh_labels() == 1 and ls.refresh_labels() == 0
     assert ls.labels().loc["AAA"].tolist() == ["Metals & Mining", "Ferrous Metals", "Sponge Iron"]
+    # since December 2026 the pages name the two industry levels only: the sector is that of the same broad industry
+    short = "".join(f'<a title="{t}">{v}</a>' for t, v in (("Broad Industry", "Ferrous Metals"), ("Industry", "Pig Iron")))
+    (tmp_path / "CCC_c.html").write_text(short, encoding="utf-8")
+    (tmp_path / "DDD_c.html").write_text(short.replace("Ferrous Metals", "Unheard Of"), encoding="utf-8")
+    assert ls.refresh_labels() == 2
+    monkeypatch.setattr(ls, "_cache", None)
+    assert ls.labels().loc["CCC"].tolist() == ["Metals & Mining", "Ferrous Metals", "Pig Iron"]
+    assert pd.isna(ls.labels().loc["DDD", "sector"]) and ls.labels().loc["DDD", "broad_industry"] == "Unheard Of"
 
 
 # ---------------------------------------------------------------- the BUY decision

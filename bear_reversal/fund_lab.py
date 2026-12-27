@@ -42,6 +42,8 @@ TRAITS = {
     "Price / earnings 15 or less": ("pe", lambda d: d.pe.between(0, 15)),
     "Price / earnings over 40": ("pe", lambda d: d.pe > 40),
     "Price / book 1.5 or less": ("pb", lambda d: d.pb.between(0, 1.5)),
+    "Cash from the business 8% of its price or more": ("cash_yield", lambda d: d.cash_yield >= .08),
+    "The same, when dear on profit and net worth": ("cash_only", lambda d: d.cash_only >= .08),
     "Market cap under Rs 1,000 cr": ("mcap_pit", lambda d: d.mcap_pit < 1000),
     "Big funds under 2%": ("inst", lambda d: d.inst < 2),
     "Big funds up over 1 point in a year": ("inst_chg", lambda d: d.inst_chg > 1),
@@ -118,11 +120,12 @@ def with_scores(d: pd.DataFrame) -> pd.DataFrame:
     d = fund_features(d)
     d = d[d["has_fund"].eq(True)].reset_index(drop=True)
     lender = {s: bool(((load_json(s) or {}).get("headline") or {}).get("lender")) for s in d["symbol"].unique()}
-    cfo = np.where(d["cfo_pos"].eq(True), 1.0, -1.0)                 # only its sign is used
     res = [checks({"ps": r.ps, "pe": r.pe, "pb": r.pb, "mcap_cr": r.mcap_pit, "funds": r.inst, "prom_chg": r.prom_chg,
-                   "np": r.np, "cfo": x, "de": r.de, "roce": r.roce, "lender": lender[r.symbol]})
-           for r, x in zip(d.itertuples(), cfo)]
+                   "np": r.np, "cfo": r.cfo, "de": r.de, "roce": r.roce, "lender": lender[r.symbol]})
+           for r in d.itertuples()]
     d["lender"] = d["symbol"].map(lender)
+    d["cash_yield"] = (d["cfo"] / d["mcap_pit"]).where(~d["lender"])
+    d["cash_only"] = d["cash_yield"].where(~(d["pe"].between(0, 15) | d["pb"].between(0, 1.5)))
     for k in ("room", "safety"):
         d[k] = [sum(c["ok"] is True for c in r[k]) for r in res]
     return d

@@ -32,8 +32,7 @@ const NOTE = {
 /** Every setup in buying order with its record, from signal_ledger.py. */
 function Rules({ rules, ladder }) {
   const rows = [
-    rules.must && { p: 0, k: 'Must buy, SME', t: rules.must.sme, e: '2016-26: 18% of 116 reached 5x, against 3% of the larger SME signals' },
-    rules.must && { p: 0, k: 'Must buy, Next Bull', t: rules.must.main, e: '2016-26: 14% of 77 reached 5x, 47% reached 3x' },
+    rules.must && { p: 0, k: 'Must buy', t: rules.must.main, e: '2016-24: 49% of 74 tripled, against 32% of the other signals; not yet proven on new companies' },
     rules.must?.above && { p: 6, k: 'Next Bull above ₹200', t: `${rules.must.above}; own group on the Must Buy page, never queued`, e: '2016-24: 9% of 65 reached 5x, against 15% of the cheaper ones' },
     ...Object.entries(rules.ipo || {}).map(([k, v]) => ({ p: v.priority, k: `IPO ${k}`, t: v.group, e: v.hit2x })),
     ...Object.entries(rules.priority || {}).map(([k, v]) => ({ p: Number(k), k: 'Next Bull', t: v.group, e: v.evidence })),

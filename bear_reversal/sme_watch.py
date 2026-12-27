@@ -208,11 +208,10 @@ def buys(w: dict, i: int, clock_now: str, clk: pd.Series, max_names: int = 15,
     from market_ladder import slim, stage_for
     from must_buy import add_size, small_facts
     size = stage_for("sme", ladder)
-    rung = (ladder or {}).get("state")
     f = buy_features(w)
     try:
         facts = small_facts(w)
-    except Exception as e:                            # the list never depends on it; no must buys then
+    except Exception as e:                            # the list never depends on it
         facts = None
         print(f"  company sizes skipped: {type(e).__name__}: {e}")
     dates = f["breakout"].index
@@ -255,7 +254,7 @@ def buys(w: dict, i: int, clock_now: str, clk: pd.Series, max_names: int = 15,
                      "base_w": _num(bw, 3), "ret1m": _num(r1m, 3), "ext50": _num(e50, 3), "vol63": _num(v63, 3),
                      "lane": "M" if moved else "S",
                      "repeat_60d": prior_bo, "t2t": t2t, "warnings": warnings})
-        add_size(rows[-1], facts, sym, dates[i], rung, False)
+        add_size(rows[-1], facts, sym, dates[i])
     score_breakouts(rows)
     for r in rows:
         ok_clock, failed, vs = r.pop("_ok_clock"), r.pop("_failed"), r.pop("_vs")
@@ -286,20 +285,16 @@ def buys(w: dict, i: int, clock_now: str, clk: pd.Series, max_names: int = 15,
                        "close": _num(raw[sym].iat[i]), "to_pivot": _num(p_i[sym] / c_i[sym] - 1, 4),
                        "turnover_cr": _num(f["tv60"][sym].iat[i] / 1e7),
                        "rs_sme": _num(f["rs"][sym].iat[i], 1)})
-        # a breakout within 60 sessions of the last one is a repeat, not a new must buy
-        recent = bool((f["breakout"][sym].to_numpy() & good.to_numpy())[max(0, i - 59):i + 1].any())
-        add_size(basing[-1], facts, sym, dates[i], rung,
-                 not m_i[sym] and not recent and clock_now in BUY_CLOCK)
+        add_size(basing[-1], facts, sym, dates[i])
     prom = promoters([r["symbol"] for r in basing], dates[i])
     for r in basing:
         r["prom"] = _num(prom.get(r["symbol"], np.nan), 1)
         r["low_promoter"] = r["prom"] is not None and r["prom"] < PROM_MIN
-        r["must_ready"] = r["must_ready"] and not r["low_promoter"]
     basing.sort(key=lambda r: (r["to_pivot"], -(r["rs_sme"] or 0)))
     return {"clock": clock_now, "clock_ok": clock_now in BUY_CLOCK, "fresh": FRESH,
             "ladder": slim(ladder),
             "signals": rows[:max_names] + [r for r in rows[max_names:] if r["low_promoter"]],
-            "basing": basing[:max_names] + [b for b in basing[max_names:] if b["must_ready"] or b["low_promoter"]],
+            "basing": basing[:max_names] + [b for b in basing[max_names:] if b["low_promoter"]],
             "lanes": {"S": "on the SME board",
                       "M": f"moved to the main board within {MIGRANT_DAYS} sessions: second list, for free slots only"},
             "rule": f"SME board · listed > 1 year · close above the prior 1-year closing high on >= "

@@ -364,7 +364,7 @@ def sort_key(x: dict) -> tuple:
 def run(max_age: int = 300) -> dict:
     """IPOs listed within the last `max_age` sessions (the signal window is the first 252)."""
     from ipo_data import load
-    from must_buy import IPO_LANES, add_size
+    from must_buy import add_size
     ipo = load(refresh=True)
     t, px = ipo["table"], ipo["prices"]
     clk = _clock_today()
@@ -385,8 +385,7 @@ def run(max_age: int = 300) -> dict:
             continue
         row = _row(r, g.reset_index(drop=True), clk["phase"], ref, n500, fund_map, t2t_syms)
         if r["board"] == "SME":
-            add_size(row, facts, r["key"], last, (ladder or {}).get("state"),
-                     row["tier"] in IPO_LANES and row["clock_ok"] and row["status"] in ("BASING", "REBASING"))
+            add_size(row, facts, r["key"], last)
         rows.append(row)
     try:                                              # IPO buy signals in the signal ledger
         from ipo_lab import clock

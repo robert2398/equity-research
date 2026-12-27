@@ -5,7 +5,7 @@ Why: the daily signal list flickers (median streak 3 sessions, 68% of names come
 not the day. An episode starts on the first signal after 60 quiet sessions and stays LIVE
 for 60 sessions after its last signal.
 
-Must buys (must_buy.py) come first: the few signals with the best odds of a 5x, from any scan. The
+Must buys (must_buy.py) come first: Next Bull leaders once the market has recovered. The
 label is fixed on the signal day and the episode stays queued for 20 sessions instead of 5.
 
 Queue: new P1-P5 episodes and BR actionable breakouts aged 0-4 trading sessions, plus all
@@ -844,10 +844,12 @@ def view() -> dict:
                              and shown in OPEN)
             in_queue = in_queue or (must_open and shown == "NEW")
             comments = _comments(ue)
+            # small SMEs: no must buys since 27 Dec 2026 (must_buy.py). Their own group, queued like their scan
+            small_open = bool(must.get("must_small") and 0 <= age <= OPEN_SESSIONS and not ep.get("failed") and shown in OPEN)
             # above Rs 200: the same rule and the same 20 sessions, in its own group and never queued
             above_open = bool(must.get("must_above") and ep.get("grade") != "X" and 0 <= age <= OPEN_SESSIONS
                               and shown in OPEN)
-            row.update(**must, must_open=must_open, above_open=above_open, rung_first=rung[0] if rung else None,
+            row.update(**must, must_open=must_open, small_open=small_open, above_open=above_open, rung_first=rung[0] if rung else None,
                        best_since_signal=_r(max(close) / close[0] - 1, 4) if close else None)
             row.update(board=board, sme=board == "sme", status=status, shown_status=shown,
                        source_label="Next Bull above ₹200" if ep.get("above_200") else {"main": "Next Bull", "sme": "SME buy", "ipo": "IPO", "bear": "Bear reversal"}[board],
@@ -896,6 +898,7 @@ def view() -> dict:
             "ladder": None if lad is None else {k: v for k, v in lad.items() if k != "history"},
             "counts": {"queue": len(queue), "holdings": len(holdings),
                        "must": sum(1 for r in rows if r["must_open"]),
+                       "small": sum(1 for r in rows if r["small_open"]),
                        "above": sum(1 for r in rows if r["above_open"]),
                        "topup": sum(1 for r in rows if r["in_topup"]),
                        "queue_by_source": {board: sum(r["board"] == board for r in queue)
@@ -908,7 +911,8 @@ def view() -> dict:
                        "ipo": sum(1 for r in rows if r["board"] == "ipo"),
                        "bear": sum(1 for r in rows if r["board"] == "bear"),
                        "episodes": len(rows)},
-            "above_near": next((x.get("near") or [] for x in markets if x["board"] == "above"), []),
+            "above_near": [{**e, "must_early": must_label(e, next(iter(states_since(lad, e["first_date"]) if lad else []), None))["must_early"]}
+                           for x in markets if x["board"] == "above" for e in x.get("near") or []],
             "rows": rows}
 
 

@@ -38,7 +38,6 @@ function columns({ onOpen, ledger, onLedger }) {
       <Sym symbol={r.symbol} sub={r.company} onOpen={onOpen}
         title={r.mcap_now_cr != null ? `${r.company}: market cap ₹${Math.round(r.mcap_now_cr).toLocaleString('en-IN')} cr` : undefined}>
         {r.signal_date && !building(r) && <MustTag r={ledgerEpisode(ledger, r.symbol, 'ipo')} />}
-        {r.must_ready && r.to_pivot <= 0.3 && <Pill tone="hi" title="a breakout here would be a must buy">if it breaks out: must buy</Pill>}
         {r.t2t && <Pill tone="amber" title="trade-to-trade segment: delivery only">T2T</Pill>}
         {!!r.warnings?.length && <Pill tone="amber" title={r.warnings.join(' · ')}>!</Pill>}</Sym>) },
     { key: 'rule', label: 'Rule', title: 'the letter is the buying rule it fits; no letter means none', left: true, value: (r) => r.tier || 'Z', render: (r) => (r.tier ? <span><b>{r.tier}</b> <span className="mut">{RULE[r.tier]}</span></span>
@@ -49,7 +48,7 @@ function columns({ onOpen, ledger, onLedger }) {
     { key: 'listed', label: 'Listed', value: (r) => r.listing_date, render: (r) => <span className="sym-cell" title={`${r.sessions} sessions ago`}><span>{r.listing_date}</span><span className="sym-sub">{signed(r.listing_gain)} on day one</span></span> },
     { key: 'close', label: 'Close ₹', title: 'sorts by the return since the issue price', value: (r) => r.from_issue, render: (r) => (
       <span className="sym-cell"><span>{fmtNum(r.close, 1)}</span><span className={`sym-sub ${r.from_issue >= 0 ? 'pos' : 'neg'}`}>{signed(r.from_issue)} on issue</span></span>) },
-    { key: 'size', label: 'Company size', title: 'shares outstanding times the close; SME must buys are ₹150 crore or less', value: (r) => r.size_cr ?? r.mcap_now_cr,
+    { key: 'size', label: 'Company size', title: 'shares outstanding times the close', value: (r) => r.size_cr ?? r.mcap_now_cr,
       render: (r) => traded(r.size_cr ?? r.mcap_now_cr) },
     { key: 'tv', label: 'Traded a day', title: 'median of 20 sessions: how much you can realistically buy', value: (r) => r.turnover_cr,
       render: (r) => <span className={r.turnover_cr < 0.1 ? 'neg' : ''}>{traded(r.turnover_cr)}</span> },

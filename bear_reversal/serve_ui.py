@@ -22,6 +22,9 @@ Serves:
   /api/data-health        -> how fresh and complete each data source is (data_health.py)
   /api/leader-lab         -> the tests behind the rules (leader_lab.py)
   /api/must-buy-lab       -> the must-buy label's record (must_buy_lab.py)
+  /api/scorecard          -> must buys, early leaders and above Rs 200 since 27 Dec 2026 (scorecard.py)
+  /api/unseen-lab         -> the SME, IPO and Must Buy rules on companies they were not chosen on (unseen_lab.py)
+  /api/winner-lab         -> 100x stocks since 2000, and the signal and famous traits on 2001-13 (winner_lab.py)
   /api/bull-start         -> breadth since 2015 and every past start signal (bull_start.py)
   /api/bull-start-old     -> the same rule on 2000-2014 (bull_start_old.py)
   /api/ledger             -> signal ledger: episodes + your decisions (signal_ledger.py)
@@ -472,7 +475,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, p.read_bytes(), "application/json") if p.exists() \
                 else self._json({"error": "no IPO watch — run python bear_reversal/ipo_watch.py"}, 404)
             return
-        if path in ("/api/data-health", "/api/leader-lab", "/api/must-buy-lab", "/api/bull-start", "/api/bull-start-old"):   # the .py of the same name
+        if path in ("/api/data-health", "/api/leader-lab", "/api/must-buy-lab", "/api/winner-lab", "/api/scorecard", "/api/unseen-lab", "/api/bull-start", "/api/bull-start-old"):   # the .py of the same name
             p = UI_DATA / f"{path.rsplit('/', 1)[1].replace('-', '_')}.json"
             self._send(200, p.read_bytes(), "application/json") if p.exists() \
                 else self._json({"error": f"{p.name} is missing: run python bear_reversal/{p.stem}.py"}, 404)

@@ -36,6 +36,7 @@ for p in (str(HERE), str(HERE.parent)):
 
 UI = HERE / "ui_data"
 PS_MAX, PE_MAX, PB_MAX, SMALL_CR, FUNDS_MAX, PROM_UP = 1.0, 15.0, 1.5, 1000.0, 2.0, 0.1
+CASH_MIN = 0.08                       # last year's cash from the business, as a share of the market cap
 DEBT_MAX, ROCE_MIN = 1.0, 10.0
 MINE = ("BOUGHT", "RESEARCHING", "WAIT")
 
@@ -65,8 +66,9 @@ def checks(f: dict) -> dict:
     lender = bool(f.get("lender"))
     loss = np.isfinite(g["np"]) and g["np"] <= 0
     pe = False if loss else _is(g["pe"], lambda v: 0 < v <= PE_MAX)
+    cash = False if lender else _is(g["cfo"] / g["mcap_cr"] if g["mcap_cr"] > 0 else np.nan, lambda v: v >= CASH_MIN)
     room = {"sales": None if lender else _is(g["ps"], lambda v: v <= PS_MAX),
-            "profit": _any(pe, _is(g["pb"], lambda v: 0 < v <= PB_MAX)),
+            "profit": _any(pe, _is(g["pb"], lambda v: 0 < v <= PB_MAX), cash),
             "small": _is(g["mcap_cr"], lambda v: v < SMALL_CR),
             "early": _any(_is(g["funds"], lambda v: v < FUNDS_MAX), _is(g["prom_chg"], lambda v: v > PROM_UP))}
     safety = {"earning": _is(g["np"], lambda v: v > 0),

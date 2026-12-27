@@ -22,12 +22,11 @@ export default function Sme({ bundle, onOpen }) {
   const stock = { key: 'sym', label: 'Stock', left: true, value: (r) => r.symbol, render: (r) => (
     <Sym symbol={r.symbol} sub={r.lane === 'M' ? 'moved to the main board' : null} onOpen={onOpen}>
       {r.breakout_date && <MustTag r={ledgerEpisode(ledger, r.symbol, 'sme')} />}
-      {r.must_ready && <Pill tone="hi" title="a breakout here would be a must buy">if it breaks out: must buy</Pill>}
       {r.status === 'BASING' && r.low_promoter && <Pill tone="red" title={`${skipReasons(r).join('; ')}. A breakout here would not be a buy.`}>skip</Pill>}
       {!!r.warnings?.length && <Pill tone="amber" title={r.warnings.join(' · ')}>{r.t2t ? 'T2T' : '!'}</Pill>}</Sym>) };
   const tv = { key: 'tv', label: 'Traded a day', title: 'median of 60 sessions: how much you can realistically buy', value: (r) => r.turnover_cr,
     render: (r) => <span className={r.turnover_cr < 0.1 ? 'neg' : ''}>{traded(r.turnover_cr)}</span> };
-  const size = { key: 'size', label: 'Company size', title: 'shares outstanding times the close; must buys are ₹150 crore or less', value: (r) => r.size_cr,
+  const size = { key: 'size', label: 'Company size', title: 'shares outstanding times the close', value: (r) => r.size_cr,
     render: (r) => traded(r.size_cr) };
   const rs = { key: 'rs', label: 'Rank in SMEs', title: '6-month return rank among eligible SME stocks', value: (r) => r.rs_sme, render: (r) => (r.rs_sme != null ? Math.round(r.rs_sme) : '–') };
   const held = { key: 'p', label: 'Promoters', title: 'what the promoters own; the rule buys at 50% or more', value: (r) => r.prom,

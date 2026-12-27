@@ -11,7 +11,8 @@ a few dozen rules were tried, so its record here flatters it. Company sizes befo
 later NSE share count. Trades from 2025-26 have not had their two years.
 
 Next Bull signals above Rs 200 that meet the same rule are scored apart (`above`): they have their own
-group on the Must Buy page and are never queued.
+group on the Must Buy page and are never queued. Next Bull signals that missed only the market level are scored in `early`.
+Small SMEs were must buys until 27 Dec 2026 (must_buy.py says why not any more) and are scored in `small`.
 
     python bear_reversal/must_buy_lab.py    # reports/MUST_BUY_LAB.md + ui_data/must_buy_lab.json (~1 min)
 """
@@ -36,7 +37,7 @@ from leader_lab import COST, H, TRAIL, Prices, add_trades, books, ipo_events, ne
 
 OUT_JSON, OUT_MD = HERE / "ui_data" / "must_buy_lab.json", HERE / "reports" / "MUST_BUY_LAB.md"
 SPANS = {"2016-21": (2016, 2021), "2022": (2022, 2022), "2023": (2023, 2023), "2024": (2024, 2024),
-         "2025": (2025, 2025), "2026": (2026, 2026), "All": (2016, 2026)}
+         "2016-24": (2016, 2024), "2025": (2025, 2025), "2026": (2026, 2026), "All": (2016, 2026)}
 TOP_SPANS = {"All": (2016, 2026), "2016-24": (2016, 2024), "2025-26": (2025, 2026)}
 MULTIPLES = (2, 3, 5, 10, 20)
 SETUP = {"A": "SME IPO", "H": "SME IPO, hot listing", "R": "SME IPO, later base", "SME": "SME breakout"}
@@ -65,7 +66,7 @@ def signals(P, S, ipo, clk, px, rung: pd.Series) -> pd.DataFrame:
         return {**base, "board": "ipo", "ipo_board": "SME" if r.board == "S" else "MAIN", "ipo_tier": r.lane}
 
     lab = [mb.label(ep(r), r.rung) for r in E.itertuples()]
-    E["must"] = [x["must_buy"] for x in lab]
+    E["must"], E["small"] = [x["must_buy"] for x in lab], [bool(x.get("must_small")) for x in lab]
     E["source"] = np.where(E["lane"].str.startswith("NB"), "Next Bull", "SME board")
     E = add_trades(E, px)
     E["j"] = [px.col[(b, k)] for b, k in zip(E["board"], E["key"])]
@@ -133,6 +134,15 @@ def stats(d: pd.DataFrame) -> dict:
             "middle": r(d["trade"].median()), "lost30": r((d["trade"] < -.3).mean())}
 
 
+def yardstick(d: pd.DataFrame, px: Prices) -> dict:
+    """One group of 2016-24 in the live scorecard's terms (scorecard.py): the share that doubled, tripled and made 5x
+    within two years, and the share that closed 30% under the buy within one."""
+    d = d[d["y"].between(2016, 2024)]
+    low = np.array([np.nanmin(px.close[e.t + 1:e.t + 253, e.j]) / e.entry for e in d.itertuples()])
+    return {"n": int(len(d)), **{f"x{m}": round(float((d["peak"] >= m).mean()), 3) for m in (2, 3, 5)},
+            "fell30": round(float((low <= .7).mean()), 3)}
+
+
 def by_span(d: pd.DataFrame) -> dict:
     return {n: stats(d[d["y"].between(a, b)]) for n, (a, b) in SPANS.items()}
 
@@ -163,7 +173,7 @@ def same_day_small(E: pd.DataFrame, S: dict, px: Prices, each: int = 15) -> dict
     facts, sme = mb.small_facts(S), (S["is_sme"] == True)                       # noqa: E712
     ok = ((facts["size_cr"] <= mb.SIZE_MAX_CR) & (facts["traded_cr"] >= mb.TRADED_MIN_CR) & sme
           & S["close"].notna())
-    M = E[E["must"] & (E["source"] == "SME board")]
+    M = E[E["small"]]
     fired = E.groupby("t")["key"].agg(set).to_dict()
     rng, rows = np.random.default_rng(0), []
     for n, e in enumerate(M.itertuples()):
@@ -209,23 +219,28 @@ def run() -> dict:
     px = Prices(W, S)
     E = signals(P, S, load_ipo(), sme_watch.bull_clock(), px, rung)
     A = above_200(P, px, rung)
-    dear, near_nb = A[A["must"]], E[E["must"] & (E["source"] == "Next Bull")]
-    must, board, nb = E["must"], E["source"] == "SME board", E["source"] == "Next Bull"
+    dear, near_nb = A[A["must"]], E[E["must"]]
+    # early leaders at any price, as the page lists them (grade A+ or A already), against those the market had caught up with
+    early, caught_up = (pd.concat([a, b]).sort_values("date").reset_index(drop=True) for a, b in (
+        (d[(d["source"] == "Next Bull") & (d["score"] >= mb.LEADER_MIN) & d["rung"].isin(mb.EARLY_RUNGS)] for d in (E, A.assign(source="Next Bull"))),
+        (near_nb, dear)))
+    must, small, board, nb = E["must"], E["small"], E["source"] == "SME board", E["source"] == "Next Bull"
     sm = E[board & ~E["lane"].isin(["M", "B"]) & (E["traded_cr"] >= mb.TRADED_MIN_CR) & E["rung"].isin(mb.SME_RUNGS)]
 
     queue = {"NB A+": 2, "NB A": 3, "A": 1, "SME": 4, "B": 5}        # today's queue without the label
-    live, second = E[E["lane"].isin(queue)], E[~E["lane"].isin(queue)]
+    live = E[E["lane"].isin(queue)]
 
     def pack(d, pri):
         return pd.DataFrame({"t": d["t"], "j": d["j"], "pri": pri, "score": d["score"].fillna(50),
                              "cost": d["board"].map(COST), "size": 1.0})
     p0 = live["lane"].map(queue).astype(float)
     B = books({"Queue without the label": pack(live, p0),
-               "Must buys first, then the queue": pd.concat([pack(live, np.where(live["must"], 0, p0)),
-                                                             pack(second[second["must"]], 0)], ignore_index=True),
+               "Must buys first, then the queue": pack(live, np.where(live["must"], 0, p0)),
+               "Must buys and small SMEs first, then the queue (until 27 Dec 2026)": pd.concat([
+                   pack(live, np.where(live["must"] | live["small"], 0, p0)), pack(E[small & ~E["lane"].isin(queue)], 0)], ignore_index=True),
                "Must buys only": pack(E[must], 0),
                "Must buys and those above ₹200 first, then the queue": pd.concat([
-                   pack(live, np.where(live["must"], 0, p0)), pack(second[second["must"]], 0), pack(dear, 0)], ignore_index=True),
+                   pack(live, np.where(live["must"], 0, p0)), pack(dear, 0)], ignore_index=True),
                "Must buys and those above ₹200 only": pd.concat([pack(E[must], 0), pack(dear, 0)], ignore_index=True)}, px)
 
     months = E[must & (E["y"] >= 2020)].groupby(E["date"].dt.to_period("M")).size().reindex(
@@ -250,12 +265,12 @@ def run() -> dict:
         "generated_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "as_of": str(px.dates[-1].date()), "rule": mb.RULE,
         "score": {"Must buy": by_span(E[must]), "Other signals": by_span(E[~must])},
-        "parts": {"Small SME": by_span(E[must & board]), "Next Bull leader": by_span(E[must & nb])},
+        "small": {"score": {"Small SME": by_span(E[small]), "Larger SME signals": by_span(sm[~sm["small"]])}, "past": past(E[small])},
         "to_top": {"spans": {n: {"Must buy": tops(E[must & E["y"].between(a, b)]),
                                  "Other signals": tops(E[~must & E["y"].between(a, b)])}
                              for n, (a, b) in TOP_SPANS.items()},
                    "years": {str(y): tops(g) for y, g in E[must].groupby("y")}},
-        "luck": {"Small SME against larger SME signals": {f"{g}x": shuffle(sm, sm["must"], g) for g in (2, 3, 5)},
+        "luck": {"Small SME against larger SME signals": {f"{g}x": shuffle(sm, sm["small"], g) for g in (2, 3, 5)},
                  "Next Bull must buys against other Next Bull": {f"{g}x": shuffle(E[nb], must[nb], g) for g in (2, 3, 5)}},
         "size_cuts": {str(c): {"small": stats(sm[sm["size_cr"] <= c]), "large": stats(sm[sm["size_cr"] > c])}
                       for c in (75, 100, 150, 200, 250, 300)},
@@ -267,6 +282,9 @@ def run() -> dict:
             "Against other good grades above ₹200": {f"{g}x": shuffle(A, A["must"], g) for g in (2, 3, 5)},
             "Cheaper Next Bull must buys against these": {f"{g}x": shuffle(both, both["cheap"], g) for g in (2, 3, 5)}},
             "past": [{**r, "price": round(float(p), 1)} for r, p in zip(past(dear), dear["price"].iloc[::-1])]},
+        "early": {**{n: {"early": stats(early[early["y"].between(a, b)]), "confirmed": stats(caught_up[caught_up["y"].between(a, b)])}
+                     for n, (a, b) in (("2016-24", (2016, 2024)), ("2025-26", (2025, 2026)))}, "past": past(early)},
+        "yardstick": {"must": yardstick(E[must], px), "small": yardstick(E[small], px), "early": yardstick(early, px), "above": yardstick(dear, px)},
         "past": past(E[must])}
     OUT_JSON.parent.mkdir(parents=True, exist_ok=True)
     OUT_JSON.write_text(json.dumps(out, indent=1), encoding="utf-8")
@@ -278,10 +296,10 @@ def write_md(o: dict) -> None:
     pc = lambda v, s=False: "–" if v is None else f"{v * 100:+.0f}%" if s else f"{v * 100:.0f}%"    # noqa: E731
     L = ["# Must-buy lab", "", f"Data to {o['as_of']}. Entry at the next open, 50% trailing stop or 504 sessions, "
          "costs 1% main board / 3% SME. Made by `must_buy_lab.py`.", "",
-         f"- **Small SME:** {o['rule']['sme']}.", f"- **Next Bull leader:** {o['rule']['main']}.", "",
+         f"- **Must buy:** {o['rule']['main']}.", f"- **Small SME, a must buy until 27 Dec 2026:** {o['rule']['small']}.", "",
          "The label was chosen on these same signals after trying about fifty facts, so its record is flattering. "
          "2025-26 trades have not had their two years.", ""]
-    for title, block in (("Must buys against the other signals", o["score"]), ("The two kinds of must buy", o["parts"])):
+    for title, block in (("Must buys against the other signals", o["score"]), ("Small SMEs, no must buys since 27 Dec 2026", o["small"]["score"])):
         L += [f"## {title}", "", "| Period | Group | Signals | Reached 5x | 3x | 2x | Middle 1-year return | Average trade | Lost over 30% |",
               "|---|---|---|---|---|---|---|---|---|"]
         for span in SPANS:
@@ -309,7 +327,7 @@ def write_md(o: dict) -> None:
         L.append(f"| {c} | {pc(d['small']['x5'])} of {d['small']['n']} | {pc(d['large']['x5'])} of {d['large']['n']} |")
     L += ["", "## Is it the signal, or just being small?", "",
           "Other SMEs on the same days with the same size and traded value but no signal.", "",
-          "| Period | Must buys | Reached 5x | Others | Doubled | Others |", "|---|---|---|---|---|---|"]
+          "| Period | Small SMEs | Reached 5x | Others | Doubled | Others |", "|---|---|---|---|---|---|"]
     for n, d in o["same_day_small"].items():
         L.append(f"| {n} | {d['signals']} | {pc(d['x5'])} | {pc(d['other_x5'])} | {pc(d['x2'])} | {pc(d['other_x2'])} |")
     L += ["", "## Buying late", "", "| Sessions after the signal | 2016-24: reached 5x | 2x | 2025-26: reached 5x | 2x |", "|---|---|---|---|---|"]
@@ -332,6 +350,13 @@ def write_md(o: dict) -> None:
     L += ["", "| Same-year gap (chance of luck) | 2x | 3x | 5x |", "|---|---|---|---|"]
     for n, d in o["above"]["luck"].items():
         L.append(f"| {n} | " + " | ".join(f"{d[k]['gap'] * 100:+.0f} points ({d[k]['p']:.3f})" for k in ("2x", "3x", "5x")) + " |")
+    L += ["", "## Leaders that fired before the market recovered", "", "Next Bull signals at any share price that met everything but the market level, against those that met it too.", "",
+          "| Signals from | Group | Signals | Doubled | 3x | 5x | Middle trade | Lost over 30% |", "|---|---|---|---|---|---|---|---|"]
+    for n in ("2016-24", "2025-26"):
+        for k, name in (("early", "Market sold out or bouncing"), ("confirmed", "Market at prove it or confirmed")):
+            s = o["early"][n][k]
+            if s["n"]:
+                L.append(f"| {n} | {name} | {s['n']} | {pc(s['x2'])} | {pc(s['x3'])} | {pc(s['x5'])} ({s['n5']}) | {pc(s['middle'], True)} | {pc(s['lost30'])} |")
     f = o["frequency"]
     L += ["", "## How often", "", f"{f['per_month']} a month on average since 2020, but in bursts: none in {f['none']} of {f['months']} months, "
           f"{f['most']} in the busiest. By year: " + ", ".join(f"{y} {n}" for y, n in f["by_year"].items()) + ".", "",

@@ -147,3 +147,9 @@ export const fetchBullStart = () => getJson('/api/bull-start');
 /** The same rule on 2000-2014, years it was not chosen on (bull_start_old.py). */
 export const fetchBullStartOld = () => getJson('/api/bull-start-old');
 export const fetchMustBuyLab = () => getJson('/api/must-buy-lab');
+/** Must buys, early leaders and above ₹200 since 27 Dec 2026, scored on days nobody had seen (scorecard.py). */
+export const fetchScorecard = () => getJson('/api/scorecard');
+/** The SME, IPO and Must Buy rules on companies and years they were not chosen on (unseen_lab.py). */
+export const fetchUnseenLab = () => getJson('/api/unseen-lab');
+/** 100x stocks since 2000, and the signal and famous traits on years it was not chosen on (winner_lab.py). */
+export const fetchWinnerLab = () => getJson('/api/winner-lab');

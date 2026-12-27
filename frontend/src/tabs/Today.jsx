@@ -165,7 +165,7 @@ export default function Today({ bundle, onOpen, goTab }) {
         <button type="button" className="btn xs" onClick={jump('data-health')}>See checks</button></div>}
 
       <div className="grid cards" style={{ marginTop: 12 }}>
-        <Stat label="Must buys" value={must.length} tone={must.length ? 'pos' : ''} note="open now, all scans" onClick={() => goTab('must')} />
+        <Stat label="Must buys" value={must.length} tone={must.length ? 'pos' : ''} note="open now" onClick={() => goTab('must')} />
         <Stat label="New signals" value={fresh.length} note="under 5 sessions old" onClick={jump('new-signals')} />
         <Stat label="Waiting on you" value={waiting.length} note="marked wait or researching" onClick={jump('waiting')} />
         <Stat label="Free slots" value={`${fmtNum(free, 2).replace(/\.?0+$/, '') || 0} of ${ledger.slots}`} note={`${held.length} stocks held`} onClick={jump('holdings')} />
@@ -173,11 +173,11 @@ export default function Today({ bundle, onOpen, goTab }) {
         <Stat label="Nifty 500, 1 month" value={signed(n500.ret_1m, 1)} tone={n500.ret_1m >= 0 ? 'pos' : 'neg'} note={bundle && bundle.as_of < ledger.as_of ? `only to ${bundle.as_of}` : `3 months ${signed(n500.ret_3m, 1)}`} onClick={() => goTab('overview')} />
       </div>
 
-      <Section title="Must buy" note="The strongest signals of every scan. In the tests 16% reached 5x, against 6% of the other signals. 22% lost over 30%."
+      <Section title="Must buy" note="The strongest Next Bull signals. Of those from 2016-24, 49% tripled within two years, against 32% of the other signals. Not yet proven on new companies."
         side={<button type="button" className="btn" onClick={() => goTab('must')}>Record and watchlist</button>}>
         <DataTable rows={must} rowKey={(r) => r.id} onRow={setEdit} columns={mustColumns({ onOpen, onDecide: setEdit, more: [sizeColumn,
           { key: 'why', label: 'Why', left: true, wrap: true, render: (r) => r.must_why }] })}
-          none={<><b>No must buy is open today.</b>{lastMust && ` The last one was ${lastMust.symbol} on ${lastMust.first_date} (${signed(lastMust.ret_since_signal)} since${lastMust.status === 'BOUGHT' ? ', you hold it' : ''}).`} About two come in an average month, and many months have none.</>} />
+          none={<><b>No must buy is open today.</b>{lastMust && ` The last one was ${lastMust.symbol} on ${lastMust.first_date} (${signed(lastMust.ret_since_signal)} since${lastMust.status === 'BOUGHT' ? ', you hold it' : ''}).`} They come in bursts once the market has recovered. Most months have none.</>} />
       </Section>
 
       <Section id="new-signals" title="New signals" note={free <= 0

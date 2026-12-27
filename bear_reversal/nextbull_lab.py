@@ -98,7 +98,7 @@ def fund_features(X: pd.DataFrame) -> pd.DataFrame:
                     "de": _ratio(g_("borr"), eqres),
                     "debt_falling": bool(g_("borr") < b.get("borr", np.nan)),
                     "debt_free": bool((g_("borr") or 0) <= 0.05 * max(eqres, 1)),
-                    "cfo_pos": bool(g_("cfo") > 0),
+                    "cfo": g_("cfo"), "cfo_pos": bool(g_("cfo") > 0),
                     "cfo3_neg": bool(len(cfo3) == 3 and (cfo3 <= 0).all()),
                     "cfo_np": _ratio(g_("cfo"), g_("np")),
                     "dilution": _ratio(shares, shares_b) - 1,

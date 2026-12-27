@@ -120,7 +120,7 @@ def test_sme_promoter_filter_demotes_low_promoter_breakout(monkeypatch):
     # the page's row limit never drops it, and a base just under its high carries the same mark
     assert [x["symbol"] for x in sw.buys(w, BO + 2, "WASHOUT", pd.Series("WASHOUT", index=dates), max_names=0)["signals"]] == ["AAA"]
     (b,) = [x for x in sw.buys(w, BO - 1, "WASHOUT", pd.Series("WASHOUT", index=dates), max_names=0)["basing"] if x["symbol"] == "AAA"]
-    assert b["low_promoter"] and b["prom"] == 35.0 and not b["must_ready"]
+    assert b["low_promoter"] and b["prom"] == 35.0
 
 
 def test_low_promoter_sme_is_on_its_list_but_never_queued(tmp_path, monkeypatch):

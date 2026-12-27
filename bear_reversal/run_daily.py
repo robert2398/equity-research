@@ -15,8 +15,8 @@ screener.in page fetched when they are new or a newer quarter should be out (scr
 run after a results season takes 10-15 minutes, an ordinary day a minute or less.
 
 Reads the shared data/ store in place (never writes there); writes only
-bear_reversal/reports/YYYY-MM-DD_bear_reversal.md (+ charts) and
-bear_reversal/state/state.json.
+bear_reversal/reports/YYYY-MM-DD_bear_reversal.md (+ charts), bear_reversal/state/state.json and
+the files of the dashboard, among them the live scorecard (state/scorecard.json, scorecard.py).
 """
 from __future__ import annotations
 
@@ -189,6 +189,12 @@ def main() -> int:
                   f"{f['fetched']} pages fetched in this last step")
         except Exception as e:
             print(f"fundamentals skipped: {type(e).__name__}: {e}")
+    if not (args.as_of or args.dry_run):              # an old date must not add signals to the live record
+        try:
+            from scorecard import line as _line, run as _score
+            print(f"live scorecard: {_line(_score())}")
+        except Exception as e:
+            print(f"live scorecard skipped: {type(e).__name__}: {e}")
     try:                                              # what the scans ran on, for the dashboard
         from data_health import write as _health
         for c in _health()["checks"]:

@@ -6,33 +6,40 @@ results by quarter, who owns the company, and the yearly figures folded away. Co
 
 ## Which numbers, and why
 
-27 financial traits were tested on 3,901 breakouts to a one-year high (2015-2024) and on 700 past scan signals. Each stock
+29 financial traits were tested on 3,901 breakouts to a one-year high (2015-2024) and on 692 past scan signals (rerun 27 Dec 2026). Each stock
 was compared with others of the same year, using only annual reports public that day.
 
 | Room to grow (raises the odds of a 3x) | Gap to 3x, breakouts | Gap, scan signals |
 |---|---:|---:|
-| Price / sales 1 or less | +11 points | +6 |
-| Price / earnings 15 or less | +7 | +4 (could be luck) |
-| Price / book 1.5 or less | +10 | +8 (could be luck) |
-| Market cap under ₹1,000 cr | +8 | 0 |
+| Price / sales 1 or less | +11 points | +7 |
+| Price / earnings 15 or less | +7 | +3 (could be luck) |
+| Price / book 1.5 or less | +10 | +6 (could be luck) |
+| Cash from the business 8% of its price or more | +8 | +7 (could be luck) |
+| Market cap under ₹1,000 cr | +8 | −1 |
 | Big funds under 2% | +6 | +4 (could be luck) |
-| Promoters raised their stake | +6 | 0 |
+| Promoters raised their stake | +6 | +2 (could be luck) |
 
 | Safety (cuts the odds of a 30% fall within a year) | Gap in falls, breakouts | Gap, scan signals |
 |---|---:|---:|
 | Making a profit | -14 points | +4 (could be luck) |
 | Cash from the business positive | -8 | -9 |
-| Debt over 1.5 times net worth | +6 | +5 (could be luck) |
-| ROCE under 8% | +12 | 0 |
+| Debt over 1.5 times net worth | +6 | +4 (could be luck) |
+| ROCE under 8% | +12 | −2 |
 
 | Past breakouts | Tripled within two years | Fell 30% within a year |
 |---|---:|---:|
-| Room to grow 0 / 1 / 2 / 3 or more | 10% / 14% / 19% / 28% | 25% / 29% / 30% / 26% |
+| Room to grow 0 / 1 / 2 / 3 or more | 10% / 14% / 18% / 28% | 25% / 28% / 29% / 27% |
 | Safety 0-1 / 2 / 3 / 4 | 12% / 15% / 18% / 13% | 37% / 31% / 30% / 21% |
 
-**On the scans' own signals the edge is not proven.** Compared within the same year and the same scan, 2 or more room
-checks added 4 points to the odds of a 3x, and that could be luck (p 0.14); for breakouts it was 10. The leader score
-already rewards a low price to sales. The safety list pointed in opposite directions: Next Bull signals with 3 or more
+**Cash, added on 27 Dec 2026.** The check "cheap against profit or net worth" now also says yes when last year's cash from
+the business is 8% or more of the company's price. Among breakouts that looked dear on profit and net worth, the 301 with
+that much cash tripled 18% of the time, the others 11% (p 0.001); on scan signals 36% against 14%, but only 39 of them
+(p 0.08). It adds nothing for a stock that is already cheap on sales. The idea came from the 100-bagger studies in
+`WINNERS_2026-12-27.md`, and the 8% line is a round number.
+
+**On the scans' own signals the edge is weaker.** Compared within the same year, 2 or more room checks added 6 points to
+the odds of a 3x (p 0.02, on signals the check was chosen on); for breakouts it was 9. Signals with no room check at all
+tripled 22% of the time, nearly as often as those with 3 or more (24%). The leader score already rewards a low price to sales. The safety list pointed in opposite directions: Next Bull signals with 3 or more
 tripled more often (+16 points), SME signals less often (-9). So the lists help to choose between signals. They do not
 overrule a scan.
 

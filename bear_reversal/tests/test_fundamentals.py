@@ -160,6 +160,11 @@ def test_the_two_lists():
     assert bank["sales"] is None and bank["cash"] is None and bank["debt"] is None and bank["return"] is True
     assert set(_ok({}, "room").values()) | set(_ok({}, "safety").values()) == {None}
     assert _ok({**GOOD, "de": -2}, "safety")["debt"] is False                        # negative net worth
+    dear = {**GOOD, "pe": 60, "pb": 9, "mcap_cr": 100}
+    assert _ok({**dear, "cfo": 8}, "room")["profit"] is True                          # a year of cash is 8% of the price
+    assert _ok({**dear, "cfo": 7.9}, "room")["profit"] is False and _ok({**dear, "cfo": -20}, "room")["profit"] is False
+    assert _ok({**dear, "cfo": np.nan}, "room")["profit"] is None
+    assert _ok({**dear, "cfo": 50, "lender": True}, "room")["profit"] is False        # a bank's cash flow means nothing here
     say = lambda f: fu.verdict(fu.checks(f))                                         # noqa: E731
     assert say(GOOD) == "Good room to grow, on a sound base"
     assert say({**GOOD, "cfo": -1, "roce": 2}).endswith("on a weak base")
