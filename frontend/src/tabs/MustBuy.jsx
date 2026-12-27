@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { fetchIpoWatch, fetchLedger, fetchMustBuyLab, fetchScorecard, fetchUnseenLab, fetchWinnerLab, fmtNum } from '../api.js';
 import { figuresOnly, isSkip, skipReasons } from '../chart/known.js';
 import { DecideModal, STATUS_PILL, signed } from '../components/LedgerDecide.jsx';
-import { ago, mustColumns, setupCell, setupName, sizeColumn } from '../components/MustBuy.jsx';
+import { ago, mustColumns, setupCell, setupName, sizeColumn, toTrack, trackColumn } from '../components/MustBuy.jsx';
 import Scorecard from '../components/Scorecard.jsx';
 import Unseen from '../components/Unseen.jsx';
 import { Bars, DataTable, Fold, MarketBar, PageHead, Pill, Section, Seg, Stat, Sym, traded } from '../components/ui.jsx';
@@ -144,14 +144,15 @@ function Small({ rows, lab, seen, sessions, onOpen, onDecide }) {
 function Early({ rows, lab, old, onOpen, onDecide }) {
   const s = lab?.['2016-24'], o = old?.eras?.['2001-13']?.market;
   return (
-    <Section title="Early leaders" note="They pass every must-buy rule except one: the market had not recovered when they fired. They are not must buys.">
-      <DataTable rows={rows} rowKey={(r) => r.id} onRow={(r) => (r.above_200 ? onOpen(r.symbol) : onDecide(r))} limit={8} columns={[
+    <Section title="Early leaders" note="They pass every must-buy rule except one: the market had not recovered when they fired. They are not must buys. To follow one with a very small buy, record it here.">
+      <DataTable rows={rows} rowKey={(r) => r.id} onRow={(r) => onDecide(toTrack(r))} limit={8} columns={[
         { key: 'sym', label: 'Stock', left: true, value: (r) => r.symbol, render: (r) => <Sym symbol={r.symbol} sub={r.industry} onOpen={onOpen} /> },
         { key: 'setup', label: 'Setup', left: true, value: setupName, render: setupCell },
         { key: 'fired', label: 'Fired', value: (r) => r.first_date, render: (r) => <>{r.first_date} <span className="mut">{ago(r.first_signal_age_sessions)}</span></> },
         { key: 'ret', label: 'Since signal', value: (r) => r.ret_since_signal, render: (r) => <span className={r.ret_since_signal >= 0 ? 'pos' : 'neg'}>{signed(r.ret_since_signal)}</span> },
         { key: 'score', label: 'Leader score', value: (r) => r.first_leader, render: (r) => fmtNum(r.first_leader, 0) },
-        ...(rows.some(isSkip) ? [{ key: 'skip', label: 'Since then', left: true, wrap: true, render: (r) => isSkip(r) && <><Pill tone="red">skip</Pill> {skipReasons(r).join('; ')}</> }] : [])]} />
+        ...(rows.some(isSkip) ? [{ key: 'skip', label: 'Since then', left: true, wrap: true, render: (r) => isSkip(r) && <><Pill tone="red">skip</Pill> {skipReasons(r).join('; ')}</> }] : []),
+        trackColumn(onDecide)]} />
       {s && <p className="small">Is waiting for the market right? In 2016-24, yes: {pct(s.early.x3)} of {s.early.n} early signals tripled and {pct(s.early.lost30)} lost over 30%,
         against {pct(s.confirmed.x3)} and {pct(s.confirmed.lost30)} once the market had recovered.
         {o && <> In 2001-13, years the rule was not built on, waiting mattered far less: {pct(o.early.signal.x3)} of early Next Bull signals tripled against {pct(o.confirmed.signal.x3)} of later ones,
@@ -179,7 +180,7 @@ export default function MustBuy({ onOpen, goTab }) {
   const past = all.filter((r) => !r.must_open);
   const seen = (r) => !isSkip(r) || figuresOnly(r);
   const near = (ledger.above_near || []).filter(seen);          // above ₹200, one condition short
-  const missed = [...ledger.rows.filter((r) => r.board === 'main' && r.must_miss?.length === 1 && ['NEW', 'WAIT', 'RESEARCHING'].includes(r.status) && !r.failed && seen(r)
+  const missed = [...ledger.rows.filter((r) => r.board === 'main' && r.must_miss?.length === 1 && ['NEW', 'WAIT', 'RESEARCHING', 'BOUGHT'].includes(r.status) && !r.failed && seen(r)
     && r.first_signal_age_sessions >= 0 && r.first_signal_age_sessions <= rule.open_sessions), ...near];
   const early = missed.filter((r) => r.must_early);
   const close = missed.filter((r) => !r.must_early);
@@ -213,12 +214,13 @@ export default function MustBuy({ onOpen, goTab }) {
         sessions={rule.open_sessions} onOpen={onOpen} onDecide={setEdit} />
 
       {close.length > 0 && <Section title="Missed by one condition" note="Recent signals that passed everything else. They did not have the must-buy record.">
-        <DataTable rows={close} rowKey={(r) => r.id} onRow={(r) => (r.above_200 ? onOpen(r.symbol) : setEdit(r))} limit={8} columns={[
+        <DataTable rows={close} rowKey={(r) => r.id} onRow={(r) => setEdit(toTrack(r))} limit={8} columns={[
           { key: 'sym', label: 'Stock', left: true, value: (r) => r.symbol, render: (r) => <Sym symbol={r.symbol} sub={r.industry} onOpen={onOpen} /> },
           { key: 'setup', label: 'Setup', left: true, value: setupName, render: setupCell },
           { key: 'fired', label: 'Fired', value: (r) => r.first_date, render: (r) => <>{r.first_date} <span className="mut">{ago(r.first_signal_age_sessions)}</span></> },
           { key: 'ret', label: 'Since signal', value: (r) => r.ret_since_signal, render: (r) => <span className={r.ret_since_signal >= 0 ? 'pos' : 'neg'}>{signed(r.ret_since_signal)}</span> },
-          { key: 'miss', label: 'What was missing', left: true, wrap: true, render: (r) => (isSkip(r) ? <><Pill tone="red">skip</Pill> {[...skipReasons(r), ...r.must_miss.filter((m) => !/^(grade|promoters) /.test(m))].join('; ')}</> : r.must_miss[0]) }]} />
+          { key: 'miss', label: 'What was missing', left: true, wrap: true, render: (r) => (isSkip(r) ? <><Pill tone="red">skip</Pill> {[...skipReasons(r), ...r.must_miss.filter((m) => !/^(grade|promoters) /.test(m))].join('; ')}</> : r.must_miss[0]) },
+          trackColumn(setEdit)]} />
       </Section>}
 
       <Small rows={ledger.rows.filter((r) => r.must_small).sort((a, b) => b.first_date.localeCompare(a.first_date))} lab={good?.small}

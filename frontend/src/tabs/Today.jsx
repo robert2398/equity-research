@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { fetchBullStart, fetchDataHealth, fetchIpoWatch, fetchLedger, fetchNextBullWatch, fmtNum, fmtPct } from '../api.js';
 import { skipReasons } from '../chart/known.js';
-import { DecideModal, STATUS_PILL, Stage, signed, sizeLabel } from '../components/LedgerDecide.jsx';
+import { Base, DecideModal, STATUS_PILL, Stage, signed, sizeLabel } from '../components/LedgerDecide.jsx';
 import { mustColumns, sizeColumn } from '../components/MustBuy.jsx';
 import BreadthLine from '../components/BreadthLine.jsx';
 import { Bars, DataTable, MarketBar, PageHead, Pill, Score, Section, StartAlert, Stat, Sym } from '../components/ui.jsx';
@@ -103,7 +103,7 @@ export default function Today({ bundle, onOpen, goTab }) {
     { key: 'sym', label: 'Stock', left: true, value: (r) => r.symbol,
       render: (r) => <Sym symbol={r.symbol} sub={r.industry || r.sector} onOpen={onOpen}>
         {facts(r).warn?.length > 0 && <Pill tone="amber" title={facts(r).warn.join(' · ')}>!</Pill>}</Sym> },
-    { key: 'setup', label: 'Setup', left: true, value: setupOf, render: setupOf },
+    { key: 'setup', label: 'Setup', left: true, value: setupOf, render: (r) => <>{setupOf(r)}<Base r={r} line /></> },
     { key: 'score', label: 'Score', title: 'the scan\'s own 0-100 score; the tick is the pass mark', value: (r) => r.rank_score,
       render: (r) => <Score value={r.rank_score} cut={r.board === 'main' ? 50 : null} title={reason(r)} /> },
     { key: 'fired', label: 'Fired', title: 'trading sessions since the first signal', value: (r) => -r.first_signal_age_sessions,

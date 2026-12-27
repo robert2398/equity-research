@@ -179,6 +179,16 @@ def lane(board: str, mcap, listing_gain: float, k: int) -> str | None:
     return "B" if k == 0 and listing_gain < LG_MAX and mcap < SMALL_MAIN else None
 
 
+def _base(board: str, c: np.ndarray, h: np.ndarray, tv: np.ndarray, t: int) -> dict:
+    """An SME signal's base, first or later, and how far the stock had risen before it (sme_base.py)."""
+    from ipo_lab import breakout_days, min_base_for
+    from sme_base import describe
+    if board != "SME":
+        return {}
+    d = describe(c, breakout_days(c, h, tv, min_base=min_base_for(board)), t)
+    return {"base": d["base"], "base_run": d["base_run"]}
+
+
 def _row(r, g: pd.DataFrame, clock: str, ref: dict | None = None,
          n500: pd.Series | None = None, fund_map: dict | None = None,
          t2t_syms: set[str] | None = None) -> dict:
@@ -236,7 +246,7 @@ def _row(r, g: pd.DataFrame, clock: str, ref: dict | None = None,
     if t is not None:
         row.update(signal_date=str(g["date"].iloc[t].date()), signal_age=int(n - t),
                    signal_price=round(float(c[t] * f_now), 2),
-                   since_signal=round(float(c[-1] / c[t] - 1), 4), signal_depth=round(depth, 4))
+                   since_signal=round(float(c[-1] / c[t] - 1), 4), signal_depth=round(depth, 4), **_base(r["board"], c, h, tv, t))
         fresh = n - t <= FRESH
         if fresh and tier and clock_ok:
             row["status"] = "SECOND" if tier in SECOND else "BUY"
@@ -295,10 +305,10 @@ def ledger_episodes(ipo: dict, clk: pd.Series, clock_now: str,
             ok_clocks = RULE_CLOCK.get(tier, ())
             if (clk.asof(sig) not in ok_clocks or last_i - i0 > BACKFILL) and ep_id not in held:
                 continue
-            found.append((i0, ep_id, r, tier, g, tb, ok_clocks))
+            found.append((i0, ep_id, r, tier, g, tb, ok_clocks, _base(r["board"], c, h, tv, tb)))
     first = min((f[0] for f in found), default=last_i)
     eps = []
-    for i0, ep_id, r, tier, g, tb, ok_clocks in found:
+    for i0, ep_id, r, tier, g, tb, ok_clocks, base in found:
         s = g.set_index("date")
         close = s["close"].reindex(dates[i0:]).ffill()
         raw = s["close_raw"].reindex(dates[i0:]).ffill()
@@ -311,7 +321,7 @@ def ledger_episodes(ipo: dict, clk: pd.Series, clock_now: str,
         qsc = _v2_ipo_score(r.to_dict(), g.reset_index(drop=True), tb, n500,
                             (fund_map or {}).get(r["symbol_now"]))
         eps.append({
-            "id": ep_id, "symbol": r["symbol_now"], "key": ep_id.split(":")[0], "board": "ipo",
+            "id": ep_id, "symbol": r["symbol_now"], "key": ep_id.split(":")[0], "board": "ipo", **base,
             "ipo_tier": tier, "ipo_board": r["board"],
             "ipo_rank": qsc, "quality_score": qsc, "listing_date": str(r["listing_date"].date()),
             "listing_gain": _r(float(r["listing_gain"]), 4), "issue_price": float(r["issue_price"]),

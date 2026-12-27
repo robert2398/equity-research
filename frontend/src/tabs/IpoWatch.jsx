@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { fetchIpoWatch, fetchLedger, fmtNum, fmtPct } from '../api.js';
-import { DecideModal, LedgerButton, MustTag, ledgerEpisode } from '../components/LedgerDecide.jsx';
+import { Base, DecideModal, LedgerButton, MustTag, ledgerEpisode } from '../components/LedgerDecide.jsx';
 import { DataTable, Fold, MarketBar, PageHead, Pill, Score, Section, Seg, Stat, Sym, traded } from '../components/ui.jsx';
 
 const STATUS = {
@@ -24,7 +24,7 @@ const signed = (v, d = 0) => (v == null ? '–' : `${v >= 0 ? '+' : ''}${fmtPct(
 function Trigger({ r }) {
   if (r.signal_date && !building(r)) {
     return <>Broke out {r.signal_age === 0 ? 'today' : `${r.signal_age}d ago`} at ₹{fmtNum(r.signal_price, 1)}{' '}
-      <span className={r.since_signal >= 0 ? 'pos' : 'neg'}>{signed(r.since_signal)}</span></>;
+      <span className={r.since_signal >= 0 ? 'pos' : 'neg'}>{signed(r.since_signal)}</span><Base r={r} line /></>;
   }
   if (r.pivot == null) return '–';
   return <>Needs a close above ₹{fmtNum(r.pivot, 1)} ({signed(r.to_pivot)}){r.needs_turnover_cr != null && ` with ${traded(r.needs_turnover_cr)} traded`}</>;

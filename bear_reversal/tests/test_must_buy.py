@@ -104,13 +104,16 @@ def test_signals_above_200_get_their_own_file_and_never_queue(tmp_path, monkeypa
     sl.write_above(panel)
     out = json.loads(sl.ABOVE_MARKET.read_text())
     assert [e["symbol"] for e in out["episodes"]] == ["OLD", "NEW"]         # not EARLY, WEAK, MARKET or WASCHEAP
-    assert {e["symbol"]: e["must_miss"][0][:12] for e in out["near"]} == {"WEAK": "leader score", "MARKET": "the market w"}
-    assert out["near"][0]["ret_since_signal"] == pytest.approx(.1) and "close" not in out["near"][0]
+    assert [e["symbol"] for e in out["near"]] == ["WEAK", "MARKET"]
 
     sl.MARKET.write_text(json.dumps({"as_of": days[-1], "dates": days, "episodes": []}))
     v = sl.view()
     by = {r["symbol"]: r for r in v["rows"]}
     assert set(by) == {"OLD", "NEW"} and [(n["symbol"], n["must_early"]) for n in v["above_near"]] == [("WEAK", False), ("MARKET", True)]
+    assert {n["symbol"]: n["must_miss"][0][:12] for n in v["above_near"]} == {"WEAK": "leader score", "MARKET": "the market w"}
+    near = v["above_near"][1]                    # a full row: the buy window needs its status, price and age
+    assert (near["status"], near["last_price"], near["first_signal_age_sessions"], near["in_queue"]) == ("NEW", 330, 4, False)
+    assert near["ret_since_signal"] == pytest.approx(.1) and "close" not in near
     assert by["NEW"]["above_open"] and not by["OLD"]["above_open"] and v["counts"]["above"] == 1
     assert v["counts"]["queue"] == v["counts"]["must"] == 0 and not any(r["must_buy"] or r["in_queue"] or r["second_list"] for r in v["rows"])
     assert by["NEW"]["priority_label"] == "₹200+" and by["NEW"]["source_label"] == "Next Bull above ₹200"
@@ -120,6 +123,18 @@ def test_signals_above_200_get_their_own_file_and_never_queue(tmp_path, monkeypa
     sl.write_above(panel)
     held = {r["symbol"]: r for r in sl.view()["rows"]}["NEW"]
     assert held["status"] == "BOUGHT" and held["above_200"] and not held["in_queue"]
+    # an early leader above Rs 200 can be bought to track: it leaves the near list, once, and is held from then on
+    v = sl.set_entry(near["id"], {"status": "BOUGHT", "size": sl.TRACK_SIZE})
+    for drop in (False, True):
+        if drop:                                 # and it stays when the scan no longer shows it
+            on.loc[dates[95], "MARKET"] = False
+        sl.write_above(panel)
+        for v in (v, sl.view()):
+            mine = [r for r in v["rows"] if r["symbol"] == "MARKET"]
+            assert [n["symbol"] for n in v["above_near"]] == ["WEAK"] and len(mine) == 1
+            assert (mine[0]["size_held"], mine[0]["buy_price"], mine[0]["position"]["ret"]) == (.05, 330, 0)
+            assert mine[0]["must_early"] and not mine[0]["must_above"] and not mine[0]["in_queue"] and not mine[0]["in_topup"]
+    assert v["counts"]["above"] == 0 and v["used_size"] == 1.05
 
 
 def test_company_size_is_point_in_time(tmp_path, monkeypatch):

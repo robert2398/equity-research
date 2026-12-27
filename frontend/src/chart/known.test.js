@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chartLevels, chartMarks, figuresOnly, groupFor, groupRows, isSkip, mainRow, skipReasons } from './known.js';
+import { baseText, chartLevels, chartMarks, figuresOnly, groupFor, groupRows, isSkip, mainRow, moveText, skipReasons } from './known.js';
 
 const row = (o) => ({ symbol: 'AAA', board: 'main', source_label: 'Next Bull', first_date: '2026-10-07', grade: 'B', status: 'NEW', ...o });
 
@@ -39,6 +39,17 @@ test('lists hold each stock once and stay on the list you are using', () => {
 test('the holding outranks a newer signal', () => {
   assert.equal(mainRow([row({ first_date: '2026-12-01', on_list_today: true }), row({ status: 'BOUGHT' })]).status, 'BOUGHT');
   assert.equal(mainRow([]), null);
+});
+
+test('an SME signal names its base and the run so far; the rest of the same move does not repeat it', () => {
+  const sme = (o) => row({ board: 'sme', source_label: 'SME buy', grade: undefined, ...o });
+  assert.deepEqual([{ base: 'later', base_run: 4.4 }, { base: 'later', base_run: 22.86 }, { base: 'first', base_run: 1.5 }, { base: 'first', base_run: 3.17 }, { base: null, base_run: 9.97 }].map(baseText),
+    ['Later base, after a 4.4x run', 'Later base, after a 23x run', 'First base', 'First base, after a 3.2x run', 'After a 10x run']);
+  assert.ok(baseText({}) === null && baseText(null) === null && moveText({ move_since: null }) === null);
+  assert.equal(moveText({ move_since: '2026-06-22' }), 'same move since 22 Jun 2026');
+  const marks = chartMarks([sme({ base: 'later', base_run: 4.4 }), sme({ base: 'later', base_run: 4.7, move_since: '2026-10-07', first_date: '2026-10-08' }),
+    sme({ base: 'later', base_run: 5, low_promoter: true, first_date: '2026-10-09' })]);
+  assert.deepEqual(marks.map((m) => m.text), ['SME buy · later base, after a 4.4x run', 'SME buy', 'SME · skip']);
 });
 
 test('skip reasons are in plain words, unknown ones pass through', () => {

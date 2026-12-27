@@ -3,7 +3,7 @@ import { fetchLedger, saveLedgerSettings, fmtNum } from '../api.js';
 import { isSkip } from '../chart/known.js';
 import { DossierModal } from './NextBullWatch.jsx';
 import {
-  DecideModal, LedgerGrade, OnList, STATUS_PILL, Stage, Tags, signed, sizeLabel,
+  Base, DecideModal, LedgerGrade, OnList, STATUS_PILL, Stage, Tags, signed, sizeLabel,
 } from '../components/LedgerDecide.jsx';
 import { DataTable, Fold, PageHead, Pill, Score, Section, Seg, Stat, Sym } from '../components/ui.jsx';
 
@@ -101,7 +101,7 @@ export default function SignalLedger({ onOpen }) {
       render: (r) => <>{!isSkip(r) && <b>{r.priority_label || `P${r.priority}`} </b>}<LedgerGrade r={r} /></> },
     { key: 'score', label: 'Score', title: 'the scan\'s own score; only Next Bull has a pass mark (50)', value: (r) => r.rank_score,
       render: (r) => <Score value={r.rank_score} cut={r.board === 'main' ? 50 : null} title={r.leader_note} /> },
-    { key: 'first', label: 'First signal', value: (r) => r.first_date, render: (r) => <span title={`${r.first_signal_age_sessions} sessions ago`}>{r.first_date} <span className="mut">₹{fmtNum(r.first_price, 1)}</span></span> },
+    { key: 'first', label: 'First signal', value: (r) => r.first_date, render: (r) => <span title={`${r.first_signal_age_sessions} sessions ago`}>{r.first_date} <span className="mut">₹{fmtNum(r.first_price, 1)}</span><Base r={r} line /></span> },
     { key: 'on', label: 'Now', title: 'still on its scan today, or sessions since it left', value: (r) => (r.on_list_today ? 0 : -r.sessions_since_last), render: (r) => <OnList r={r} /> },
     { key: 'ret', label: 'Since signal', value: (r) => r.ret_since_signal, render: (r) => <span className={r.ret_since_signal >= 0 ? 'pos' : 'neg'}>{signed(r.ret_since_signal)}</span> },
     { key: 'st', label: 'Status', value: (r) => r.shown_status, render: (r) => <Pill tone={STATUS_PILL[r.shown_status]}>{r.shown_status.toLowerCase()}</Pill> },

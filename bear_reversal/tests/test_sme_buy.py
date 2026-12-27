@@ -36,6 +36,24 @@ def ledger_paths(tmp_path, monkeypatch):
     monkeypatch.setattr(sl, "SME_MARKET", tmp_path / "sme.json")
 
 
+def test_signals_name_their_base_and_the_run_before(ledger_paths, monkeypatch):
+    import sme_base
+    monkeypatch.setattr(sme_base, "listings", lambda: {"BBB"})
+    w = _panel()
+    w["close"].iloc[BO + 20:, 0] = 140           # the same move goes on
+    w["close"].iloc[BO + 20 + 25:, 0] = 100
+    w["close_raw"] = w["close"].copy()
+    w["volume"].iloc[BO + 20, 0] = 4000
+    w["turnover"].iloc[[BO, BO + 20]] *= 3
+    clock = pd.Series("WASHOUT", index=w["close"].index)
+    eps, _ = sl._sme_breakout_episodes({k: v.iloc[:BO + 23] for k, v in w.items()}, clock)
+    day = str(w["close"].index[BO].date())
+    # AAA traded before the prices start: its first breakout cannot be called an IPO base
+    assert [(e["base"], e["base_run"], e["move_since"]) for e in eps] == [(None, 1.01, None), (None, 1.21, day)]
+    row = sw.buys({k: v.iloc[:BO + 23] for k, v in w.items()}, BO + 22, "WASHOUT", clock)["signals"][0]
+    assert (row["base"], row["base_run"], row["move_since"]) == (None, 1.21, day)
+
+
 def test_repeated_sme_breakout_gets_its_own_first_signal(ledger_paths):
     import json
     w = _panel()

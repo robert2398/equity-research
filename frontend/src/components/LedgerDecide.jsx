@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { saveLedgerEntry, fmtPct, fmtNum } from '../api.js';
-import { isSkip, scanName, skipReasons } from '../chart/known.js';
+import { baseText, isSkip, moveText, scanName, skipReasons } from '../chart/known.js';
 
 // shared by Signal Ledger and Next Bull Watch: tags + the decide pop-up for one episode
 export const STATUS_PILL = {
@@ -12,7 +12,9 @@ export const signed = (v, d = 0) => (v == null ? '–' : `${v >= 0 ? '+' : ''}${
 const GRADE_PILL = { 'A+': 'green', A: 'green', B: 'grey', X: 'red' };
 
 // ---- market ladder (market_ladder.py): position size by how far the recovery has got
-const FRACTION = { 0.25: '¼', 0.5: '½', 0.75: '¾' };
+/** A token buy, only to follow a signal: signal_ledger.TRACK_SIZE. */
+export const TRACK_SIZE = 0.05;
+const FRACTION = { [TRACK_SIZE]: 'tracking', 0.25: '¼', 0.5: '½', 0.75: '¾' };
 /** A position size as a share of a full position. */
 export const sizeLabel = (z) => (z == null ? '–' : z >= 1 ? 'full' : FRACTION[z] || `${Math.round(z * 100)}%`);
 
@@ -24,6 +26,14 @@ export function SizePill({ r }) {
   return <span className={`pill ${ACTION_PILL[r.stage] || 'grey'}`}
     title={`market ladder ${r.ladder_state}: ${r.stage === 'WATCH' ? 'no new position' : `buy ${sizeLabel(r.size)} of a full position`} — earlier signals are topped up as the market climbs (Signal Ledger)`}>
     {r.stage.toLowerCase()}{r.size > 0 && ` ${sizeLabel(r.size)}`}</span>;
+}
+
+/** Which base an SME signal broke out of, and the run before it (sme_base.py). Information only. */
+export function Base({ r, line = false }) {
+  const text = baseText(r), move = moveText(r);
+  if (!text) return null;
+  return <span className={line ? 'sub-line' : ''} title="The run is how far the stock had already risen from its low before this signal. In tests, later bases did better after a run under 3x. That is a lead, not a proven rule, and it does not change the order.">
+    {text}{move && <span className="sub-line">{move}</span>}</span>;
 }
 
 /** What the ladder says to do with one ledger episode (signal_ledger._ladder_fields). */
@@ -67,7 +77,7 @@ export function Tags({ r }) {
   return (
     <>
       <MustTag r={r} />{' '}
-      {r.above_200 && <span className="pill" title="Met every must-buy rule on the day it fired, at a share price above ₹200. Has its own group on the Must Buy page and is never queued.">Above ₹200</span>}{' '}
+      {r.above_200 && <span className="pill" title={!r.must_above ? 'Fired at a share price above ₹200, so it is never queued.' : "Met every must-buy rule on the day it fired, at a share price above ₹200. Has its own group on the Must Buy page and is never queued."}>Above ₹200</span>}{' '}
       {r.board === 'bear' && <span className="pill hi" title={`Candidates actionable breakout · ${(r.setups || []).join('+')} · core score ${r.core_score ?? '–'}/85`}>Bear reversal</span>}{' '}
       {r.sme &&<span className="pill amber" title="SME board — breakout buy signal (sme_bull_lab.py); trades in lots, exits can be slow">SME</span>}{' '}
       {r.board === 'ipo' && (
@@ -118,9 +128,9 @@ export function CommentTime({ value }) {
   })}</time>;
 }
 
-/** Decide on one episode and append timestamped comments. */
+/** Decide on one episode and append timestamped comments. `row.start` = { status, size } to open the window with. */
 export function DecideModal({ row, asOf, onClose, onSaved }) {
-  const [status, setStatus] = useState(row.status);
+  const [status, setStatus] = useState(row.start?.status || row.status);
   const [note, setNote] = useState('');
   const [fullscreen, setFullscreen] = useState(false);
   const [expandedComment, setExpandedComment] = useState(null);
@@ -130,11 +140,11 @@ export function DecideModal({ row, asOf, onClose, onSaved }) {
   const [exitDate, setExitDate] = useState(row.exit_date || asOf);
   const [exitPrice, setExitPrice] = useState(row.exit_price ?? row.last_price ?? '');
   // position size: what you hold, else what today's market rung gives this signal, else full
-  const [size, setSize] = useState(row.size_held ?? (row.size_target > 0 ? row.size_target : row.size_now > 0 ? row.size_now : 1));
+  const [size, setSize] = useState(row.size_held ?? row.start?.size ?? (row.size_target > 0 ? row.size_target : row.size_now > 0 ? row.size_now : 1));
   const [addDate, setAddDate] = useState(asOf);
   const [addPrice, setAddPrice] = useState(row.last_price ?? '');
   const topping = row.status === 'BOUGHT' && row.size_held != null && size > row.size_held + 1e-9;
-  const sizes = [...new Set([0.25, 0.5, 1, row.size_held, row.size_target].filter((z) => z > 0))].sort((a, b) => a - b);
+  const sizes = [...new Set([TRACK_SIZE, 0.25, 0.5, 1, row.size_held, row.size_target].filter((z) => z > 0))].sort((a, b) => a - b);
   const [err, setErr] = useState(null);
   const [busy, setBusy] = useState(false);
   const pos = row.position || {};
@@ -184,6 +194,7 @@ export function DecideModal({ row, asOf, onClose, onSaved }) {
             <div className="subtitle">
               first signal {row.first_date} at ₹{fmtNum(row.first_price, 2)} · on the list {row.sessions_on} sessions
               ({row.streaks}x) · {row.priority_label || `P${row.priority}`}
+              <Base r={row} line />
             </div>
           </div>
           <button type="button" className="btn ghost" onClick={onClose} aria-label="close">✕</button>
@@ -228,6 +239,7 @@ export function DecideModal({ row, asOf, onClose, onSaved }) {
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
                 {sizes.map((z) => (
                   <button key={z} type="button" className={`btn xs ${Math.abs(size - z) < 1e-9 ? 'primary' : ''}`}
+                    title={z === TRACK_SIZE ? 'a very small buy, only to follow the signal: counts as a twentieth of a position and is never asked to top up' : undefined}
                     onClick={() => setSize(z)}>{sizeLabel(z)}</button>
                 ))}
                 {row.ladder_now && <span className="small">market ladder {row.ladder_now.toLowerCase()}

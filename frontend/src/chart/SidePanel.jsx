@@ -2,11 +2,10 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { fmtNum, fmtPct } from '../api.js';
 import { sizeLabel, signed } from '../components/LedgerDecide.jsx';
 import { Chevrons } from '../components/ui.jsx';
-import { GROUPS, groupRows, isSkip, mainRow, scanName, skipReasons } from './known.js';
+import { baseText, day, moveText, GROUPS, groupRows, isSkip, mainRow, scanName, skipReasons } from './known.js';
 import { typing } from './StockChart.jsx';
 
 const tone = (v) => (v == null ? 'mut' : v >= 0 ? 'pos' : 'neg');
-const day = (d) => new Date(`${d}T00:00:00Z`).toLocaleDateString('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' });
 
 /** Your lists beside the chart, and what is known about the stock on screen. */
 export function SidePanel({ rows, group, setGroup, symbol, onPick, data, candidate, setup, asOf, onHide }) {
@@ -53,7 +52,8 @@ function About({ data, rows, candidate, setup, asOf }) {
         <b className={tone(p.ret)}>{signed(p.ret, 1)}</b>.{' '}
         {p.stop_price != null && (p.stop_hit ? <b className="neg">Stop hit: it closed at or under ₹{fmtNum(p.stop_price, 2)}.</b> : <>Stop ₹{fmtNum(p.stop_price, 2)}.</>)}</p>}
       {r && <p>{r.must_buy && !isSkip(r) ? 'Must buy from ' : 'Signal from '}<b>{r.source_label}</b> on {day(r.first_date)} at ₹{fmtNum(r.first_price, 2)}, {signed(r.ret_since_signal, 0)} since.{' '}
-        {r.on_list_today ? 'Still on its list.' : `Off its list since ${day(r.last_on)}.`}</p>}
+        {r.on_list_today ? 'Still on its list.' : `Off its list since ${day(r.last_on)}.`}
+        {baseText(r) && <> {[baseText(r), moveText(r)].filter(Boolean).join(', ')}.</>}</p>}
       {isSkip(r) && <div className="tv-skip"><b>{scanName(r)} says skip</b><ul>{skipReasons(r).map((x) => <li key={x}>{x}</li>)}</ul></div>}
       {candidate && <p>Bear reversal {(candidate.setups || []).join('+')}: score <b>{candidate.score}{candidate.provisional ? '*' : ''}</b>, {String(candidate.state).toLowerCase()}.</p>}
       {setup && <p>Scanner set-up: <b>{setup.setup_type.replaceAll('_', ' ').toLowerCase()}</b> on {day(setup.trigger_date)}, {String(setup.freshness || '').toLowerCase()}.</p>}

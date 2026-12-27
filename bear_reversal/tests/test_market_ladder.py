@@ -173,7 +173,7 @@ def test_a_signal_lapses_when_confirmation_never_comes(ledger):
 def test_holding_is_topped_up_rung_by_rung_and_the_cost_is_averaged(ledger):
     episode, write, dates = ledger
     close = [10] * 10 + [12, 14]
-    eps = [episode("PILOT", dates[0], close=close), episode("LEGACY", dates[0], close=close)]
+    eps = [episode("PILOT", dates[0], close=close), episode("LEGACY", dates[0], close=close), episode("TOKEN", dates[0], close=close)]
     write(eps, ["ATTEMPT"] * 12)
     sl.USER.write_text(json.dumps({"entries": {f"LEGACY:{dates[0]}": {
         "status": "BOUGHT", "buy_date": dates[0], "buy_price": 10}}}))
@@ -187,6 +187,10 @@ def test_holding_is_topped_up_rung_by_rung_and_the_cost_is_averaged(ledger):
     by = {r["symbol"]: r for r in sl.view()["rows"]}
     assert (by["PILOT"]["ladder_action"], by["PILOT"]["size_target"], by["PILOT"]["in_topup"]) == ("TOP UP", 0.5, True)
     assert by["LEGACY"]["ladder_action"] == "HOLD" and not by["LEGACY"]["in_topup"]
+    # a token buy that only follows the signal is never asked to grow
+    v = sl.set_entry(f"TOKEN:{dates[0]}", {"status": "BOUGHT", "buy_date": dates[0], "buy_price": 10, "size": sl.TRACK_SIZE})
+    token = next(r for r in v["rows"] if r["symbol"] == "TOKEN")
+    assert (token["size_held"], token["ladder_action"], token["in_topup"], v["used_size"]) == (.05, "HOLD", False, 1.3)
     v = sl.set_entry(f"PILOT:{dates[0]}", {"status": "BOUGHT", "buy_date": dates[0], "buy_price": 10,
                                             "size": 0.5, "add_price": 14, "add_date": dates[-1]})
     row = next(r for r in v["rows"] if r["symbol"] == "PILOT")
@@ -199,7 +203,7 @@ def test_holding_is_topped_up_rung_by_rung_and_the_cost_is_averaged(ledger):
     assert next(r for r in sl.view()["rows"] if r["symbol"] == "PILOT")["size_target"] == 1.0
     v = sl.set_entry(f"PILOT:{dates[0]}", {"size": 1})
     row = next(r for r in v["rows"] if r["symbol"] == "PILOT")
-    assert (row["size_held"], row["buy_price"], v["used_size"]) == (1.0, 13.0, 2.0)
+    assert (row["size_held"], row["buy_price"], v["used_size"]) == (1.0, 13.0, 2.05)
     assert len(row["tranches"]) == 3 and row["tranches"][-1] == {"date": dates[-1], "price": 14, "size": 0.5}
 
 

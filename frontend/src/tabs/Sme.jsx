@@ -1,16 +1,35 @@
 import React, { useEffect, useState } from 'react';
-import { fetchLedger, fmtNum, fmtPct } from '../api.js';
+import { fetchBaseLab, fetchLedger, fmtNum, fmtPct } from '../api.js';
 import { skipReasons } from '../chart/known.js';
-import { DecideModal, LedgerButton, MustTag, SizePill, ledgerEpisode, signed } from '../components/LedgerDecide.jsx';
+import { Base, DecideModal, LedgerButton, MustTag, SizePill, ledgerEpisode, signed } from '../components/LedgerDecide.jsx';
 import { DataTable, Fold, MarketBar, PageHead, Pill, Score, Section, Stat, Sym, traded } from '../components/ui.jsx';
 
 const TONE = { BUY: 'green', SECOND: 'hi', BREAKOUT: 'amber', FAILED: 'red', BASING: 'grey' };
 const NAME = { SECOND: 'second list', BASING: 'basing' };
 
+/** The first IPO base against later ones, by the run before (base_lab.py). */
+function Bases({ d }) {
+  const h = (v) => `${Math.round(v * 100)}%`; const g = d.groups;
+  return (
+    <>
+      <p><b>Base</b> is where the breakout came from. <b>First base</b> is the first breakout since listing. <b>Later base</b> is a breakout after at least 40 quiet sessions.
+        <b> Same move</b> means it already broke out within the last 40 sessions, so it is not a new base. <b>Run</b> is how far the stock had already risen from its low.</p>
+      <div className="table-panel"><div className="table-wrap"><table>
+        <thead><tr><th className="left">Breakouts, 2012-24</th><th>Signals</th><th>Tripled in 2 years</th><th>Ordinary SMEs, same day</th><th>Fell 30% in a year</th><th>Ordinary SMEs</th></tr></thead>
+        <tbody>{Object.entries(g).map(([k, s]) => <tr key={k} className="static"><td className="left">{k}</td><td>{s.n.toLocaleString('en-IN')}</td>
+          <td><b>{h(s.x3)}</b></td><td>{h(s.o3)}</td><td>{h(s.fell)}</td><td>{h(s.o_fell)}</td></tr>)}</tbody>
+      </table></div></div>
+      <p className="small">NSE and BSE SMEs, in a washout or early bull. The {d.big}x line was drawn after seeing the results, so it is a lead and not a proven rule. It does not change the score, the order or the queue.</p>
+    </>
+  );
+}
+
 /** SME board: breakouts to a 1-year high, stocks near one, and the strongest SMEs (sme_watch.py). */
 export default function Sme({ bundle, onOpen }) {
   const [ledger, setLedger] = useState(null);
   const [decide, setDecide] = useState(null);
+  const [bases, setBases] = useState(null);
+  useEffect(() => { fetchBaseLab().then(setBases); }, []);
   useEffect(() => { fetchLedger().then((v) => setLedger(v && !v.error ? v : null)); }, []);
   const sm = bundle?.candidates?.sme_momentum;
   const buy = sm?.buy;
@@ -52,6 +71,7 @@ export default function Sme({ bundle, onOpen }) {
           stock,
           { key: 'score', label: 'Score', title: 'tight base, not extended, breakout volume, promoter holding, balance sheet', value: (r) => r.score, render: (r) => <Score value={r.score} cut={null} /> },
           { key: 'd', label: 'Broke out', value: (r) => -r.sessions_ago, render: (r) => (r.sessions_ago === 0 ? 'today' : `${r.sessions_ago}d ago`) },
+          { key: 'base', label: 'Base and run so far', title: 'sorts by how far the stock had already risen from its low before this signal', left: true, value: (r) => -r.base_run, render: (r) => <Base r={r} /> },
           px,
           { key: 'vs', label: 'From breakout', title: 'close against the breakout level; 10% below it the breakout has failed', value: (r) => r.vs_pivot,
             render: (r) => <span className={r.vs_pivot >= 0 ? 'pos' : 'neg'}>{signed(r.vs_pivot)}</span> },
@@ -79,6 +99,7 @@ export default function Sme({ bundle, onOpen }) {
       <Section title="Background">
         <Fold title="The rule and its record"><p>{buy.rule}</p><p>{buy.note}</p>
           {ledger?.rules?.sme && <p><b>Record.</b> {ledger.rules.sme.hit2x}. The 2022-24 number is a small sample from one strong run.</p>}</Fold>
+        {bases?.groups && <Fold title="First base, later base and the run so far"><Bases d={bases} /></Fold>}
         <Fold title="How the strongest-SME list is made"><p>{sm.rule}</p><p>{sm.note}</p></Fold>
       </Section>
 

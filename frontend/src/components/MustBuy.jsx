@@ -1,7 +1,8 @@
 import React from 'react';
 import { fmtNum } from '../api.js';
-import { Stage, signed } from './LedgerDecide.jsx';
-import { Sym, traded } from './ui.jsx';
+import { isSkip } from '../chart/known.js';
+import { Base, STATUS_PILL, Stage, TRACK_SIZE, signed } from './LedgerDecide.jsx';
+import { Pill, Sym, traded } from './ui.jsx';
 
 export const SETUP = {
   main: (r) => `Next Bull ${r.first_grade || r.grade || ''}${r.above_200 ? ', above ₹200' : ''}`, sme: () => 'SME breakout',
@@ -10,7 +11,7 @@ export const SETUP = {
 };
 export const setupName = (r) => SETUP[r.board](r);
 /** The setup in a table cell, with "above ₹200" on its own line. */
-export const setupCell = (r) => (r.above_200 ? <>{setupName(r).split(', ')[0]}<span className="sub-line">above ₹200</span></> : setupName(r));
+export const setupCell = (r) => (r.above_200 ? <>{setupName(r).split(', ')[0]}<span className="sub-line">above ₹200</span></> : <>{setupName(r)}<Base r={r} line /></>);
 /** Has the stock split or issued a bonus since it fired? Then its old price does not compare with today's. */
 export const splitSince = (r) => r.ret_since_signal != null && Math.abs(r.last_price / (r.first_price * (1 + r.ret_since_signal)) - 1) > 0.05;
 
@@ -35,6 +36,15 @@ export function mustColumns({ onOpen, onDecide, more = [], past = false }) {
       onClick={(e) => { e.stopPropagation(); onDecide(r); }}>Decide</button></div> },
   ];
 }
+
+/** Opens the decision window ready for a tracking buy. Nothing is saved until Save. */
+export const toTrack = (r, status) => ({ ...r, start: { size: TRACK_SIZE, status } });
+/** For signals that are not must buys: record a very small buy, or show what was decided. */
+export const trackColumn = (onDecide) => ({ key: 'act', label: '', render: (r) => <div className="cell-actions">
+  {r.status && r.status !== 'NEW' && <Pill tone={STATUS_PILL[r.status]}>{r.status.toLowerCase()}</Pill>}
+  <button type="button" className={`btn xs ${r.status === 'BOUGHT' || isSkip(r) ? '' : 'primary'}`}
+    title={r.status === 'BOUGHT' ? undefined : 'Records a very small buy in your ledger so you can follow it. It does not place an order.'}
+    onClick={(e) => { e.stopPropagation(); onDecide(r.status === 'BOUGHT' ? r : toTrack(r, 'BOUGHT')); }}>{r.status === 'BOUGHT' ? 'Update' : 'Buy to track'}</button></div> });
 
 export const sizeColumn = { key: 'size', label: 'Position', title: 'share of a full position at this point of the market ladder',
   render: (r) => (r.ladder_action ? <Stage r={r} /> : <span className="mut">full</span>) };

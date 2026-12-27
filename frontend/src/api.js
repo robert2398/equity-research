@@ -151,5 +151,7 @@ export const fetchMustBuyLab = () => getJson('/api/must-buy-lab');
 export const fetchScorecard = () => getJson('/api/scorecard');
 /** The SME, IPO and Must Buy rules on companies and years they were not chosen on (unseen_lab.py). */
 export const fetchUnseenLab = () => getJson('/api/unseen-lab');
+/** SME breakouts from the first IPO base and from later bases, by how far the stock had already risen (base_lab.py). */
+export const fetchBaseLab = () => getJson('/api/base-lab');
 /** 100x stocks since 2000, and the signal and famous traits on years it was not chosen on (winner_lab.py). */
 export const fetchWinnerLab = () => getJson('/api/winner-lab');

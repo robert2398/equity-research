@@ -207,6 +207,7 @@ def buys(w: dict, i: int, clock_now: str, clk: pd.Series, max_names: int = 15,
     by V2 SME Quality Score (0-100). low_promoter rows are marked and always listed, never a BUY."""
     from market_ladder import slim, stage_for
     from must_buy import add_size, small_facts
+    from sme_base import reader
     size = stage_for("sme", ladder)
     f = buy_features(w)
     try:
@@ -219,6 +220,7 @@ def buys(w: dict, i: int, clock_now: str, clk: pd.Series, max_names: int = 15,
     lo = max(0, i - FRESH)
     bo_full = f["breakout"] | f["migrant"]
     bo = bo_full.iloc[lo:i + 1]
+    base = reader(w, bo_full)
     cf, raw, piv = f["cf"], f["raw"], f["pivot"]
     rows = []
     for sym in bo.columns[bo.any().to_numpy()]:
@@ -253,7 +255,7 @@ def buys(w: dict, i: int, clock_now: str, clk: pd.Series, max_names: int = 15,
                      "rs_sme": _num(f["rs"][sym].iat[i], 1),
                      "base_w": _num(bw, 3), "ret1m": _num(r1m, 3), "ext50": _num(e50, 3), "vol63": _num(v63, 3),
                      "lane": "M" if moved else "S",
-                     "repeat_60d": prior_bo, "t2t": t2t, "warnings": warnings})
+                     "repeat_60d": prior_bo, "t2t": t2t, "warnings": warnings, **base(sym, k)})
         add_size(rows[-1], facts, sym, dates[i])
     score_breakouts(rows)
     for r in rows:

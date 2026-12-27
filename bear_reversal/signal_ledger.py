@@ -81,6 +81,7 @@ LIVE = 60           # an episode stays live this many sessions after its last si
 BACKFILL = 260      # episodes that started within the last ~year are listed
 TRAIL = 0.50        # exit: close 50% below the highest close since entry (bagger lab)
 DEFAULT_SLOTS = 20
+TRACK_SIZE = 0.05   # a token buy, only to follow a signal: a twentieth of a position, never asked to top up
 STATUSES = ("NEW", "RESEARCHING", "WAIT", "BOUGHT", "PASSED", "EXITED")
 PENDING = ("RESEARCHING", "WAIT")
 OPEN = ("NEW", *PENDING)
@@ -215,7 +216,7 @@ def keep_decided(path: Path, eps: list[dict], first: int, dates, prices) -> tupl
     decided, have = set(_load_user()["entries"]), {e["id"] for e in eps}
     previous = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     i, kept = len(dates) - 1, []
-    for old in previous.get("episodes", []):
+    for old in [*previous.get("episodes", []), *previous.get("near", [])]:
         b0 = int(dates.searchsorted(np.datetime64(old["first_date"])))
         if old["id"] not in decided or old["id"] in have or b0 > i:
             continue
@@ -314,7 +315,8 @@ def write_market(panel, i: int | None = None) -> Path:
 def write_above(panel, i: int | None = None) -> Path:
     """Next Bull signals priced above Rs 200, for their own group on the Must Buy page: those that met every
     must-buy rule on the day they fired, and in `near` the recent ones that missed exactly one. The ladder
-    must be written first. They keep their own file, so the Next Bull signals and the queue never change."""
+    must be written first. They keep their own file, so the Next Bull signals and the queue never change.
+    A near one can be bought too: once decided on it is an episode like the others, and stays one."""
     from bagger_lab import SMALL_CAP
     from must_buy import LEADER_RUNGS, OPEN_SESSIONS, fresh_above, label
     from market_ladder import states_since
@@ -331,21 +333,21 @@ def write_above(panel, i: int | None = None) -> Path:
            and (rung[e["id"]] in LEADER_RUNGS or i - e["start"] - first <= OPEN_SESSIONS)]
     _grade_episodes(panel, eps, first, i)
     got = {e["id"]: label(e, rung[e["id"]]) for e in eps}
-    near = [{**{k: v for k, v in e.items() if k not in ("close", "raw", "start")}, "must_miss": got[e["id"]]["must_miss"],
-             "last_price": e["raw"][-1], "first_signal_age_sessions": i - e["start"] - first,
-             "ret_since_signal": _r(panel.c[i, panel.close.columns.get_loc(e["key"])] / e["close"][0] - 1, 4)}
-            for e in eps if len(got[e["id"]]["must_miss"]) == 1 and i - e["start"] - first <= OPEN_SESSIONS]
+    decided = set(_load_user()["entries"])
+    near = {e["id"] for e in eps if e["id"] not in decided and len(got[e["id"]]["must_miss"]) == 1
+            and i - e["start"] - first <= OPEN_SESSIONS}
 
     def prices(old, b0):
         if old["key"] not in panel.close.columns:
             return None
         j = panel.close.columns.get_loc(old["key"])
         return panel.c[b0:i + 1, j], panel.c_raw[b0:i + 1, j]
-    eps, first = keep_decided(ABOVE_MARKET, [e for e in eps if got[e["id"]]["must_above"]], first,
-                              panel.dates[:i + 1], prices)
+    eps, first = keep_decided(ABOVE_MARKET, [e for e in eps if got[e["id"]]["must_above"] or e["id"] in decided | near],
+                              first, panel.dates[:i + 1], prices)
     return _write(ABOVE_MARKET, {"as_of": str(panel.dates[i].date()),
                                  "dates": [str(d.date()) for d in panel.dates[first:i + 1]],
-                                 "episodes": eps, "near": near})
+                                 "episodes": [e for e in eps if e["id"] not in near],
+                                 "near": [e for e in eps if e["id"] in near]})
 
 
 def write_sme_market(as_of=None) -> Path:
@@ -372,12 +374,14 @@ def _sme_breakout_episodes(w: dict, clk=None) -> tuple[list[dict], int]:
     breakouts and legacy episodes with decisions retain their prices and user state.
     """
     from must_buy import fact, small_facts
+    from sme_base import reader
     from sme_watch import BUY_CLOCK, FRESH, PROM_MIN, SLIP_MAX, bull_clock, buy_features, score_breakouts
     f = buy_features(w)
     dates, cols = w["close"].index, w["close"].columns
     i = len(dates) - 1
     good = (bull_clock() if clk is None else clk).reindex(dates).ffill().isin(BUY_CLOCK).to_numpy()
     bo = (f["breakout"] | f["migrant"]).to_numpy()
+    base = reader(w, f["breakout"] | f["migrant"])
     signals = f["breakout"].to_numpy() & good[:, None]
     try:
         facts = small_facts(w)
@@ -426,7 +430,7 @@ def _sme_breakout_episodes(w: dict, clk=None) -> tuple[list[dict], int]:
                 "sessions_since_last": int(i - last), "live": bool(i - last <= LIVE),
                 "rs_now": _r(f["rs"].iat[i, j], 1), "repeat_60d": prior_bo,
                 "migrant": bool(f["migrant"].iat[b0, j]),
-                "t2t": bool(f["is_t2t"].iat[i, j]), "start": int(b0),
+                "t2t": bool(f["is_t2t"].iat[i, j]), "start": int(b0), **base(sym, b0),
                 "close": [_r(x) for x in w["close"].iloc[b0:, j]],
                 "raw": [_r(x) for x in f["raw"].iloc[b0:, j]],
             })
@@ -447,7 +451,11 @@ def _sme_breakout_episodes(w: dict, clk=None) -> tuple[list[dict], int]:
             return None
         j = cols.get_loc(old["symbol"])
         return w["close"].iloc[b0:, j], f["raw"].iloc[b0:, j]
-    return keep_decided(SME_MARKET, eps, first, dates, prices)
+    eps, first = keep_decided(SME_MARKET, eps, first, dates, prices)
+    for ep in eps:                                    # one kept from an older file may not have its base yet
+        if "base_run" not in ep:
+            ep.update(base(ep["symbol"], ep["start"] + first))
+    return eps, first
 
 
 def held_ids(board: str) -> set[str]:
@@ -635,7 +643,7 @@ def set_entry(ep_id: str, patch: dict) -> dict:
     patch = _clean_patch(patch)
     m, ep = None, None
     for mk in _load_markets():
-        ep = next((e for e in mk["episodes"] if e["id"] == ep_id), None)
+        ep = next((e for e in [*mk["episodes"], *_near(mk)] if e["id"] == ep_id), None)
         if ep is not None:
             m = mk
             break
@@ -703,6 +711,12 @@ def _load_markets() -> list[dict]:
     return out
 
 
+def _near(market: dict) -> list[dict]:
+    """Signals above Rs 200 one condition short of the rule (write_above). Files from before
+    27 Dec 2026 list them without their closes, so nothing can be recorded on those."""
+    return [e for e in market.get("near") or [] if "close" in e]
+
+
 def _ffill(xs: list) -> np.ndarray:
     """Closes with gaps (a thinly traded day) carried forward."""
     a = np.array([np.nan if x is None else x for x in xs], float)
@@ -765,7 +779,7 @@ def _ladder_fields(lad: dict | None, ep: dict, ue: dict, board: str, pri: int, a
     can_add = why is None and z1 > 0
     if held:
         zh = out["size_held"]
-        action = "TOP UP" if can_add and z1 > zh + 1e-9 else "HOLD"
+        action = "TOP UP" if can_add and z1 > zh + 1e-9 and zh > TRACK_SIZE else "HOLD"
         target = z1 if action == "TOP UP" else zh
     elif not can_add:
         action, target = "LAPSED", 0.0
@@ -815,11 +829,12 @@ def view() -> dict:
     from must_buy import OPEN_SESSIONS, RULE as MUST_RULE, label as must_label
     # Count the source scanner's sessions; use newer market sessions to age stale snapshots.
     session_dates = sorted({d for mk in markets for d in mk["dates"]})
-    rows = []
+    rows, above_near = [], []
     for mk in markets:
         dates = mk["dates"]
         source_sessions = sorted(set(dates) | {d for d in session_dates if d > mk["as_of"]})
-        for ep in mk["episodes"]:
+        undecided = {e["id"] for e in _near(mk)} - set(u["entries"])
+        for ep in [*mk["episodes"], *_near(mk)]:
             board = ep.get("board", "main")
             ue = u["entries"].get(ep["id"], {})
             status = ue.get("status", "NEW")
@@ -870,7 +885,7 @@ def view() -> dict:
                 row["tranches"] = ue["tranches"]
             if status in ("BOUGHT", "EXITED"):
                 row["position"] = _position(ep, dates, ue)
-            rows.append(row)
+            (above_near if ep["id"] in undecided else rows).append(row)
     # queue order: priority group, then on today's list, then the scan's own score, then oldest first
     for r in rows:
         r["rank_score"] = next((r[k] for k in ("leader_score", "quality_score", "ipo_rank")
@@ -887,7 +902,7 @@ def view() -> dict:
     used_size = round(sum(r["size_held"] or 1.0 for r in holdings), 2)
     rules = dict(m.get("rules") or {"quiet": QUIET, "live": LIVE, "trail": TRAIL})
     rules.update(must=MUST_RULE, sme=SME_RULE, migrant=MIGRANT_RULE, ipo=IPO_RULE, bear=BEAR_RULE,
-                 queue_max_priority=QUEUE_MAX_PRIORITY, queue_signal_age=QUEUE_SIGNAL_AGE,
+                 track_size=TRACK_SIZE, queue_max_priority=QUEUE_MAX_PRIORITY, queue_signal_age=QUEUE_SIGNAL_AGE,
                  priority={str(k): {"group": g, "evidence": h} for k, (g, h) in PRIORITY.items()})
     as_of = {x["board"]: x["as_of"] for x in markets}
     return {"as_of": m["as_of"], "sme_as_of": as_of.get("sme"), "ipo_as_of": as_of.get("ipo"),
@@ -911,8 +926,7 @@ def view() -> dict:
                        "ipo": sum(1 for r in rows if r["board"] == "ipo"),
                        "bear": sum(1 for r in rows if r["board"] == "bear"),
                        "episodes": len(rows)},
-            "above_near": [{**e, "must_early": must_label(e, next(iter(states_since(lad, e["first_date"]) if lad else []), None))["must_early"]}
-                           for x in markets if x["board"] == "above" for e in x.get("near") or []],
+            "above_near": above_near,
             "rows": rows}
 
 

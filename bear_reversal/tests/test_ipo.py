@@ -63,7 +63,8 @@ def _frame(c, h, tv):
 def test_scanner_status_and_rules():
     c, h, tv = base_then_break()
     g = _frame(c, h, tv)
-    assert watch._row(_ipo(), g, "WASHOUT")["status"] == "BUY"
+    r = watch._row(_ipo(), g, "WASHOUT")
+    assert r["status"] == "BUY" and r["base"] == "first" and r["base_run"] >= 1
     r = watch._row(_ipo(gain=0.6), g, "WASHOUT")                          # hot listing: rule H
     assert (r["status"], r["tier"]) == ("SECOND", "H")                  # for free slots only
     r = watch._row(_ipo(gain=0.6), g, "BROAD BULL")                       # ... early in a run only
@@ -75,7 +76,8 @@ def test_scanner_status_and_rules():
     assert watch._row(main, g, "EARLY BULL")["status"] == "TOO NEW"
     g_main = _frame(*base_then_break(n_base=25))
     assert watch._row(main, g_main, "WASHOUT")["status"] == "BREAKOUT"     # rule B needs early bull
-    assert watch._row(main, g_main, "EARLY BULL")["status"] == "BUY"
+    r = watch._row(main, g_main, "EARLY BULL")
+    assert r["status"] == "BUY" and "base" not in r                       # tested on the SME board only
     assert watch._row(_ipo(board="MAIN", mcap=9000), g_main, "EARLY BULL")["status"] == "BREAKOUT"
     # still basing: pivot is the highest high, in today's quote basis
     b = watch._row(_ipo(), _frame(c[:15], h[:15], tv[:15]), "WASHOUT")
@@ -125,7 +127,7 @@ def test_ledger_episodes_follow_the_rule_on_the_signal_day(monkeypatch):
     assert {s: x["ipo_tier"] for s, x in by.items()} == {"SMEA": "A", "HOT": "H"}   # B needs early bull
     e = by["SMEA"]
     assert e["id"] == f"IPO.SMEA:{d[26].date()}"
-    assert e["ipo_tier"] == "A" and e["on_list_today"] and e["first_price"] == 125.0
+    assert e["ipo_tier"] == "A" and e["on_list_today"] and e["first_price"] == 125.0 and e["base"] == "first"
     assert dates[e["start"]] == str(d[26].date()) and len(e["close"]) == 2
     _, eps = watch.ledger_episodes({"table": table, "prices": px},
                                    pd.Series("EARLY BULL", index=d), "WASHOUT")
